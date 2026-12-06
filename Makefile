@@ -1,8 +1,37 @@
-# cincel: single entry points (see vault/CONTRACT.md, section 3).
-# Until the product exists, `make check` only confirms there is nothing to build;
-# the first K1 mini sprint replaces this target with the real build and tests.
+# cincel: build and single entry points (vault/CONTRACT.md, section 3).
+# Works with CC = gcc, clang, tcc or cincel; needs nothing beyond the libc.
 
-.PHONY: check
+CC ?= cc
+BUILDDIR ?= build
+EXTRA_CFLAGS ?=
+EXTRA_LDFLAGS ?=
+PYTHON ?= python3
+
+CFLAGS_BASE = -std=c11 -O2
+CHECK_FLAGS = -pedantic -Wall -Wextra -Werror
+CHECK_BUILDDIR = build/check
+
+SRCS := $(sort $(wildcard src/*.c))
+OBJS := $(patsubst src/%.c,$(BUILDDIR)/obj/%.o,$(SRCS))
+HDRS := $(wildcard src/*.h)
+
+.PHONY: all check fetch clean
+
+all: $(BUILDDIR)/cincel
+
+$(BUILDDIR)/cincel: $(OBJS)
+	$(CC) -o $@ $(OBJS) $(EXTRA_LDFLAGS)
+
+$(BUILDDIR)/obj/%.o: src/%.c $(HDRS)
+	@mkdir -p $(BUILDDIR)/obj
+	$(CC) $(CFLAGS_BASE) $(EXTRA_CFLAGS) -c -o $@ $<
+
 check:
-	@if [ -d src ]; then echo "make check: src/ exists but the check target was not replaced" >&2; exit 1; fi
-	@echo "make check: no product sources yet"
+	$(MAKE) BUILDDIR=$(CHECK_BUILDDIR) EXTRA_CFLAGS="$(CHECK_FLAGS) $(EXTRA_CFLAGS)" all
+	$(PYTHON) tests/run.py --cincel $(CHECK_BUILDDIR)/cincel
+
+fetch:
+	$(PYTHON) scripts/fetch.py
+
+clean:
+	rm -rf $(BUILDDIR) $(CHECK_BUILDDIR)
