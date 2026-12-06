@@ -54,14 +54,14 @@ __STDC_NO_VLA__ undefined
 | `-o archivo` | Nombre de salida. Sin `-o`: `a.out`, `x.o` o `x.s` en el directorio actual. |
 | `-I`, `-iquote`, `-isystem`, `-idirafter`, `-nostdinc`, `-include archivo` | Rutas y preinclusión. |
 | `-D nombre[=valor]`, `-U nombre` | En el orden de la línea de órdenes. |
-| `-std=c89/c90/gnu89/c99/gnu99/c11/gnu11/c17/gnu17`, `-ansi` | Modo de lenguaje. `c17` y `gnu17` se tratan como C11. |
+| `-std=c89/c90/gnu89/c99/gnu99/c11/gnu11/c17/gnu17`, `-ansi` | Modo de lenguaje. `c17` y `gnu17` se tratan como C11, con `__STDC_VERSION__` 201710L. |
 | `-O0`, `-O`, `-O1`, `-O2`, `-O3`, `-Os` | `-O0` sin optimizar; las demás activan la tubería completa de optimización (sección 4.3). |
 | `-fpermissive` | Declaraciones implícitas de función e `int` implícito pasan a aviso. |
 | `-fPIC`, `-fpic`, `-fPIE`, `-fpie`, `-fno-pic`, `-fno-pie` | Aceptadas; el código siempre es independiente de posición. |
 | `-shared`, `-pie`, `-no-pie`, `-rdynamic` | Tipo de enlace; por defecto ejecutable no PIE. |
 | `-l`, `-L`, `-Wl,a,b`, `-Xlinker x`, `-pthread` | Pasan a `ld` (`-pthread` añade `-lpthread`). |
 | `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`, `-MP` | Dependencias al estilo de make. |
-| `-w`, `-W...`, `-g...`, `-f...` desconocidas, `-m64`, `-march=...`, `-pipe` | Aceptadas e ignoradas sin error. |
+| `-w`, `-W...`, `-g...`, `-f...` desconocidas, `-m64`, `-march=...`, `-pipe`, `-pedantic`, `-pedantic-errors` | Aceptadas e ignoradas sin error (cincel ya aplica la regla de diagnósticos de 2.5). |
 | `-v` | Imprime versión y órdenes ejecutadas en la salida de error. |
 | `--version` | Imprime `cincel <versión>` en la primera línea. |
 | `-###` | Imprime las órdenes que ejecutaría, sin ejecutarlas. |
@@ -116,9 +116,9 @@ cincel solo enlaza contra la libc (`ldd` lista `libc.so.6`, el cargador y `linux
 | `make` | Construye `$(BUILDDIR)/cincel` (por defecto `build/cincel`) con `$(CC)` (por defecto `cc`), `-std=c11 -O2` más `$(EXTRA_CFLAGS)` y `$(EXTRA_LDFLAGS)`. `make CC=X BUILDDIR=D` debe funcionar con X = gcc, clang, tcc o un cincel. |
 | `make check` | Construye con `-std=c11 -pedantic -Wall -Wextra -Werror` y corre `python3 tests/run.py`. Es el comando único de chequeo y lo corre el CI. No necesita red ni la caché. |
 | `make fetch` | Descarga y verifica todo `scripts/thirdparty.json` en `.cache/`. Es el único paso con red. |
-| `make verify` | Corre, sin red, todos los arneses de `scripts/` y deja sus salidas crudas en `build/verify/`. |
-| `make measure` | Corre la medición de rendimiento y escribe `build/measure/measure.json`. |
-| `make results` | `make verify` y `make measure`, copia los reportes a `results/` y regenera el README. |
+| `make verify` | Corre, sin red, todos los arneses de `scripts/` (incluida la medición desde K3) y deja sus salidas crudas en `build/verify/`. Sale distinto de 0 si algún paso sale distinto de 0. |
+| `make measure` | Corre solo la medición de rendimiento y escribe `build/measure/measure.json`. |
+| `make results` | `make verify`, escribe `results/measure.json` y `results/suites.json` desde las salidas crudas y regenera el README. |
 | `make readme` | Regenera la tabla de resultados del README desde `results/` sin medir nada. |
 
 `python3 tests/run.py [--cincel RUTA]` compila cada prueba con `-O0` y con `-O1`, y sale 0 solo si todas pasan.
@@ -171,7 +171,7 @@ Todos los arneses leen `CINCEL` del entorno (por defecto `build/cincel`), escrib
 | `scripts/invalid.py` | Compila cada `.c` bajo un directorio `invalid_*` de writing-a-c-compiler-tests; imprime `INVALID total=N ok=M`; ok = código de salida distinto de 0, sin muerte por señal y sin ejecutable. |
 | `scripts/torture.py execute` | Compila, enlaza (`-lm`) y ejecuta cada `gcc.c-torture/execute/*.c` (sin `ieee/`) con `-O1 -w` y las opciones de modo de la sección 7; imprime `TORTURE-EXEC total=N pass=P fail=F skip=S`; escribe `build/verify/torture-execute.tsv` con columnas `test`, `status` (`pass`, `fail`, `skip`), `reason`, `flags`. |
 | `scripts/torture.py compile` | Compila con `-c` cada `gcc.c-torture/compile/*.c`; imprime `TORTURE-COMPILE total=N pass=P crash=C` (más `fail=F` al final si quiere); escribe `build/verify/torture-compile.tsv` con `status` en `pass`, `fail`, `crash`. `crash` = muerte por señal o tiempo agotado. Un archivo con `dg-error` pasa si cincel lo rechaza sin señal; los demás pasan si salen 0. |
-| `scripts/sqlite.sh` | Configura fuera del árbol, en `build/sqlite/`, el árbol prístino `.cache/src/sqlite-src-3540100` con `CC=$CINCEL`; construye `testfixture` y `sqlite3`; corre `test/testrunner.tcl veryquick` desde `build/sqlite/`; sale 77 si falta `tclsh` o `tclConfig.sh`. |
+| `scripts/sqlite.sh` | Configura fuera del árbol, en `build/sqlite/`, el árbol prístino `.cache/src/sqlite-src-3540100` con `CC=$CINCEL`; construye `testfixture` y `sqlite3`; corre `test/testrunner.tcl veryquick` desde `build/sqlite/`; pasa si en `build/sqlite/testrunner.db` la tabla `jobs` no tiene filas con `state` distinto de `done` u `omit` y tiene al menos una `done`; sale 77 si falta `tclsh` o `tclConfig.sh`. |
 | `scripts/lua.sh` | Construye Lua 5.4.9 en una copia en `build/lua/` con `make linux CC=$CINCEL`; corre `../src/lua -e"_U=true" all.lua` en el directorio de pruebas; exige salida 0 y la línea `final OK !!!`. |
 | `scripts/zlib.sh` | En una copia en `build/zlib/`: `CC=$CINCEL ./configure && make test`; exige `*** zlib test OK ***` y salida 0. |
 | `scripts/projects.py` | Construye y prueba cada proyecto adicional (sección 7) en `build/projects/<nombre>/`; imprime una línea `PASS <nombre>` o `FAIL <nombre>` por proyecto y guarda el registro de la suite en `build/projects/<nombre>/test.log`. |
@@ -190,7 +190,9 @@ Todos los arneses leen `CINCEL` del entorno (por defecto `build/cincel`), escrib
 | `scripts/offline.sh` | `unshare -rn make verify`; 77 si el sistema no permite el espacio de nombres. |
 | `scripts/readme.py` | Reescribe en `README.md` solo lo que hay entre `<!-- results:begin -->` y `<!-- results:end -->`, desde `results/measure.json` y `results/suites.json`. Determinista. |
 
-`make verify` registra, por cada paso, la memoria residente máxima de su árbol de procesos (`os.wait4`) en `build/verify/maxrss.tsv` (`paso`, `max_rss_kib`).
+`make verify` guarda la salida estándar y de error de cada paso en `build/verify/<paso>.log` y registra la memoria residente máxima de su árbol de procesos (`os.wait4`) en `build/verify/maxrss.tsv` (`paso`, `max_rss_kib`). Nombres de paso: `hello`, `cc-interface`, `c-testsuite`, `wacc-18`, `wacc-20`, `invalid`, `independence`, `torture-execute`, `torture-compile`, `sqlite`, `lua`, `zlib`, `projects`, `bootstrap`, `stage-equiv`, `determinism`, `sanitize`, `csmith`, `yarpgen`, `measure`, `ratios`, `instructions`, `perfstat`, `memory`; cada mini sprint agrega los suyos.
+
+Los TSV de `csmith.py` y `yarpgen.py` tienen una línea por semilla, sin cabecera o con la cabecera exacta de sus columnas, y `status` en `ok`, `mismatch`, `cincel_crash`, `timeout`, `gcc_fail` (y `oversize` en YARPGen). Los de `torture.py` siguen la misma regla de cabecera.
 
 ## 7. Reglas de las suites y umbrales
 
@@ -225,6 +227,20 @@ Todos los arneses leen `CINCEL` del entorno (por defecto `build/cincel`), escrib
 ```
 
 `status` vale 77 (con `reason`) si la herramienta falta o no tiene permiso; entonces no hay cifras en ese bloque.
+- **Reporte de suites** `results/suites.json`, esquema `cincel-suites/1`, escrito por `make results` desde las salidas crudas de `build/verify/`:
+
+```json
+{"schema": "cincel-suites/1",
+ "c_testsuite": {"total": 220, "pass": 0, "fail": 0, "skip": 0},
+ "torture_execute": {"total": 1692, "pass": 0, "fail": 0, "skip": 0},
+ "torture_compile": {"total": 2003, "pass": 0, "fail": 0, "crash": 0},
+ "wacc": {"chapter": 20, "tests": 0, "failures": 0},
+ "invalid": {"total": 692, "ok": 0},
+ "csmith": {"seeds": 5000, "mismatch": 0, "cincel_crash": 0, "timeouts": 0, "gcc_fail": 0},
+ "yarpgen": {"seeds": 2000, "mismatch": 0, "cincel_crash": 0, "oversize": 0, "timeouts": 0, "gcc_fail": 0},
+ "projects": {"sqlite": "PASS", "lua": "PASS", "zlib": "PASS", "bzip2": "PASS", "libpng": "PASS", "xz": "PASS", "pcre2": "PASS", "libyaml": "PASS"},
+ "bootstrap": {"fixpoint": true, "stage2_sha256": {"gcc": "...", "clang": "...", "tcc": "..."}}}
+```
 - **Conclusión permitida**: tiempos de ejecución entre compiladores = *equivalente* (mismo programa fuente, misma entrada, misma máquina, diferencia real de velocidad); tiempos de compilación = *comparable* (cincel invoca `as`, tcc no); tamaño de binario y memoria del compilador = *comparable*. Ninguna cifra se extrapola a otra máquina.
 - **Ruido sin sudo**: afinidad fija, repeticiones con mediana, cachegrind para la cifra repetible; no se cambia el gobernador de la CPU.
 
