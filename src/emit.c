@@ -1,0 +1,490 @@
+/* AT&T assembly text for GNU as (vault/CONTRACT.md, sections 2.7 and 2.8):
+ * functions from their MIR, data with relocations, symbol attributes, the
+ * .ident of the compiler and the non-executable stack note.
+ *
+ * Every entity names its section, so the output follows the order of the
+ * source and nothing depends on what came before. Block labels are
+ * .LBB<function>_<block> and jump tables .LJT<function>_<n>; both are local
+ * to the unit and never reach the symbol table. */
+#include "mir.h"
+
+#include <string.h>
+
+struct Emitter {
+    FILE *out;
+};
+
+static const char *const reg_names[4][R_NUM] = {
+    {"al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil",
+     "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b"},
+    {"ax", "cx", "dx", "bx", "sp", "bp", "si", "di",
+     "r8w", "r9w", "r10w", "r11w", "r12w", "r13w", "r14w", "r15w"},
+    {"eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi",
+     "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d"},
+    {"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
+     "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"},
+};
+
+static const char *const cond_names[] = {"e", "ne", "l", "le", "g", "ge", "b", "be", "a", "ae"};
+
+static int size_index(int size)
+{
+    switch (size) {
+    case 1: return 0;
+    case 2: return 1;
+    case 4: return 2;
+    case 8: return 3;
+    }
+    internal_error("operand of %d bytes", size);
+}
+
+static char suffix(int size)
+{
+    return "bwlq"[size_index(size)];
+}
+
+static const char *reg_name(int r, int size)
+{
+    if (r < 0 || r >= R_NUM)
+        internal_error("bad physical register %d", r);
+    return reg_names[size_index(size)][r];
+}
+
+Emitter *emit_begin(FILE *out, const char *source_name)
+{
+    Emitter *e = xcalloc(1, sizeof *e);
+    e->out = out;
+    fputs("\t.file\t\"", out);
+    for (const char *p = source_name; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c == '"' || c == '\\')
+            fprintf(out, "\\%c", c);
+        else if (c < 0x20 || c >= 0x7f)
+            fprintf(out, "\\%03o", c);
+        else
+            fputc(c, out);
+    }
+    fputs("\"\n", out);
+    return e;
+}
+
+void emit_end(Emitter *e)
+{
+    fprintf(e->out, "\t.ident\t\"cincel %s\"\n", CINCEL_VERSION);
+    fprintf(e->out, "\t.section\t.note.GNU-stack,\"\",@progbits\n");
+    free(e);
+}
+
+/* ---- symbols ---- */
+
+static int is_internal_label(const char *name)
+{
+    return name[0] == '.' && name[1] == 'L';
+}
+
+static void emit_visibility(Emitter *e, const char *name, Attr *attrs)
+{
+    for (Attr *a = attrs; a; a = a->next) {
+        if (strcmp(a->name, "visibility") != 0 || !a->string)
+            continue;
+        if (!strcmp(a->string, "hidden"))
+            fprintf(e->out, "\t.hidden\t%s\n", name);
+        else if (!strcmp(a->string, "protected"))
+            fprintf(e->out, "\t.protected\t%s\n", name);
+        else if (!strcmp(a->string, "internal"))
+            fprintf(e->out, "\t.internal\t%s\n", name);
+    }
+}
+
+static Attr *attr_named(Attr *attrs, const char *name)
+{
+    for (Attr *a = attrs; a; a = a->next)
+        if (!strcmp(a->name, name))
+            return a;
+    return NULL;
+}
+
+/* Binding, visibility and type of a defined symbol. */
+static void emit_binding(Emitter *e, IrGlobal *g, const char *type)
+{
+    Attr *attrs = g->obj ? g->obj->attrs : NULL;
+    if (is_internal_label(g->name))
+        return;
+    if (g->is_local)
+        fprintf(e->out, "\t.local\t%s\n", g->name);
+    else if (g->is_weak)
+        fprintf(e->out, "\t.weak\t%s\n", g->name);
+    else
+        fprintf(e->out, "\t.globl\t%s\n", g->name);
+    emit_visibility(e, g->name, attrs);
+    fprintf(e->out, "\t.type\t%s, @%s\n", g->name, type);
+}
+
+/* The .section line of a section attribute, with the flags gcc infers
+ * from its name. */
+static void emit_named_section(Emitter *e, const char *name, int is_code, int is_tls)
+{
+    const char *flags, *type = "@progbits";
+    if (is_code || !strncmp(name, ".text", 5))
+        flags = "ax";
+    else if (!strncmp(name, ".rodata", 7))
+        flags = "a";
+    else if (!strncmp(name, ".bss", 4) || !strncmp(name, ".tbss", 5)) {
+        flags = is_tls || !strncmp(name, ".tbss", 5) ? "awT" : "aw";
+        type = "@nobits";
+    } else
+        flags = is_tls || !strncmp(name, ".tdata", 6) ? "awT" : "aw";
+    fprintf(e->out, "\t.section\t%s,\"%s\",%s\n", name, flags, type);
+}
+
+/* ---- functions ---- */
+
+static void print_label(Emitter *e, MFunc *mf, MBlock *b)
+{
+    fprintf(e->out, ".LBB%d_%d", mf->index, b->id);
+}
+
+static void print_operand(Emitter *e, MFunc *mf, MOperand *o, int size)
+{
+    FILE *out = e->out;
+    switch (o->kind) {
+    case MO_PREG:
+        fprintf(out, "%%%s", reg_name(o->reg, size));
+        return;
+    case MO_IMM:
+        fprintf(out, "$%lld", (long long)o->imm);
+        return;
+    case MO_MEM:
+        switch (o->base_kind) {
+        case MB_PREG:
+            if (o->disp)
+                fprintf(out, "%lld", (long long)o->disp);
+            fprintf(out, "(%%%s", reg_name(o->base, 8));
+            if (o->index >= 0)
+                fprintf(out, ",%%%s,%d", reg_name(o->index, 8), o->scale);
+            fputc(')', out);
+            return;
+        case MB_FRAME:
+            fprintf(out, "%lld(%%rbp)", (long long)(mf->frame[o->base].offset + o->disp));
+            return;
+        case MB_SPILL:
+            fprintf(out, "%lld(%%rbp)", (long long)(mf->spill_off[o->base] + o->disp));
+            return;
+        case MB_SYM:
+            fprintf(out, "%s", o->sym);
+            if (o->disp)
+                fprintf(out, "%+lld", (long long)o->disp);
+            fprintf(out, "(%%rip)");
+            return;
+        case MB_GOT:
+            fprintf(out, "%s@GOTPCREL(%%rip)", o->sym);
+            return;
+        case MB_LABEL:
+            fprintf(out, "%s(%%rip)", o->sym);
+            return;
+        case MB_VREG:
+            break;
+        }
+        break;
+    case MO_VREG:
+    case MO_NONE:
+        break;
+    }
+    internal_error("function '%s': operand without a machine location", mf->name);
+}
+
+static void print_two(Emitter *e, MFunc *mf, const char *mnemonic, MInst *i, int ssize, int dsize)
+{
+    fprintf(e->out, "\t%s\t", mnemonic);
+    print_operand(e, mf, &i->ops[0], ssize);
+    fputs(", ", e->out);
+    print_operand(e, mf, &i->ops[1], dsize);
+    fputc('\n', e->out);
+}
+
+static void print_one(Emitter *e, MFunc *mf, const char *mnemonic, MOperand *o, int size)
+{
+    fprintf(e->out, "\t%s\t", mnemonic);
+    print_operand(e, mf, o, size);
+    fputc('\n', e->out);
+}
+
+static void emit_restore_saved(Emitter *e, MFunc *mf)
+{
+    for (int r = 0; r < R_NUM; r++)
+        if (mf->saved_regs & REG_BIT(r))
+            fprintf(e->out, "\tmovq\t%lld(%%rbp), %%%s\n", (long long)mf->saved_off[r],
+                    reg_name(r, 8));
+}
+
+static void emit_inst(Emitter *e, MFunc *mf, MBlock *b, MInst *i)
+{
+    FILE *out = e->out;
+    char mn[16];
+    switch (i->op) {
+    case M_MOV:
+        if (i->size == 8 && i->ops[0].kind == MO_IMM &&
+            (i->ops[0].imm < INT32_MIN || i->ops[0].imm > INT32_MAX))
+            snprintf(mn, sizeof mn, "movabsq");
+        else
+            snprintf(mn, sizeof mn, "mov%c", suffix(i->size));
+        print_two(e, mf, mn, i, i->size, i->size);
+        return;
+    case M_MOVSX:
+        snprintf(mn, sizeof mn, "movs%c%c", suffix(i->ssize), suffix(i->size));
+        print_two(e, mf, mn, i, i->ssize, i->size);
+        return;
+    case M_MOVZX:
+        if (i->ssize == 4)
+            print_two(e, mf, "movl", i, 4, 4); /* writing a 32-bit register clears the rest */
+        else {
+            snprintf(mn, sizeof mn, "movz%c%c", suffix(i->ssize), suffix(i->size));
+            print_two(e, mf, mn, i, i->ssize, i->size);
+        }
+        return;
+    case M_LEA:
+        print_two(e, mf, "leaq", i, 8, 8);
+        return;
+    case M_ADD: case M_SUB: case M_IMUL: case M_AND: case M_OR: case M_XOR:
+    case M_CMP: case M_TEST: {
+        static const char *const names[] = {
+            [M_ADD] = "add", [M_SUB] = "sub", [M_IMUL] = "imul", [M_AND] = "and",
+            [M_OR] = "or", [M_XOR] = "xor", [M_CMP] = "cmp", [M_TEST] = "test"};
+        snprintf(mn, sizeof mn, "%s%c", names[i->op], suffix(i->size));
+        print_two(e, mf, mn, i, i->size, i->size);
+        return;
+    }
+    case M_SHL: case M_SAR: case M_SHR: {
+        const char *name = i->op == M_SHL ? "shl" : i->op == M_SAR ? "sar" : "shr";
+        snprintf(mn, sizeof mn, "%s%c", name, suffix(i->size));
+        print_two(e, mf, mn, i, 1, i->size);
+        return;
+    }
+    case M_NEG: case M_NOT: case M_IDIV: case M_DIV: {
+        const char *name = i->op == M_NEG ? "neg" : i->op == M_NOT ? "not"
+                         : i->op == M_IDIV ? "idiv" : "div";
+        snprintf(mn, sizeof mn, "%s%c", name, suffix(i->size));
+        print_one(e, mf, mn, &i->ops[0], i->size);
+        return;
+    }
+    case M_SETCC:
+        snprintf(mn, sizeof mn, "set%s", cond_names[i->cc]);
+        print_one(e, mf, mn, &i->ops[0], 1);
+        return;
+    case M_PUSH:
+        print_one(e, mf, "pushq", &i->ops[0], 8);
+        return;
+    case M_CALL_IND: case M_JMP_IND:
+        fprintf(out, "\t%s\t*", i->op == M_CALL_IND ? "call" : "jmp");
+        print_operand(e, mf, &i->ops[0], 8);
+        fputc('\n', out);
+        return;
+    case M_CEXT:
+        fprintf(out, "\t%s\n", i->size == 8 ? "cqto" : "cltd");
+        return;
+    case M_REP_MOVSB:
+        fprintf(out, "\trep movsb\n");
+        return;
+    case M_REP_STOSB:
+        fprintf(out, "\trep stosb\n");
+        return;
+    case M_CALL:
+        fprintf(out, "\tcall\t%s%s\n", i->sym, i->call_local ? "" : "@PLT");
+        return;
+    case M_JMP:
+        if (i == b->last && b->next == i->target)
+            return; /* falls through */
+        fprintf(out, "\tjmp\t");
+        print_label(e, mf, i->target);
+        fputc('\n', out);
+        return;
+    case M_JCC: {
+        MCond cc = i->cc;
+        MBlock *target = i->target;
+        MInst *n = i->next;
+        if (n && n == b->last && n->op == M_JMP && target == b->next && n->target != b->next) {
+            /* jcc next; jmp other  ->  jncc other */
+            static const MCond inverse[] = {CC_NE, CC_E, CC_GE, CC_G, CC_LE, CC_L,
+                                            CC_AE, CC_A, CC_BE, CC_B};
+            cc = inverse[cc];
+            target = n->target;
+            fprintf(out, "\tj%s\t", cond_names[cc]);
+            print_label(e, mf, target);
+            fputc('\n', out);
+            /* the jmp that follows now goes to the next block and is
+             * dropped when its turn comes */
+            n->target = b->next;
+            return;
+        }
+        fprintf(out, "\tj%s\t", cond_names[cc]);
+        print_label(e, mf, target);
+        fputc('\n', out);
+        return;
+    }
+    case M_RET:
+        emit_restore_saved(e, mf);
+        fprintf(out, "\tleave\n\tret\n");
+        return;
+    case M_UD2:
+        fprintf(out, "\tud2\n");
+        return;
+    case M_NUM_OPS:
+        break;
+    }
+    internal_error("function '%s': unknown machine instruction %d", mf->name, (int)i->op);
+}
+
+static void emit_init_array(Emitter *e, IrGlobal *g, Attr *a, const char *section)
+{
+    if (a->value >= 0)
+        fprintf(e->out, "\t.section\t%s.%05d,\"aw\"\n", section, (int)a->value);
+    else
+        fprintf(e->out, "\t.section\t%s,\"aw\"\n", section);
+    fprintf(e->out, "\t.align\t8\n\t.quad\t%s\n", g->name);
+}
+
+void emit_func(Emitter *e, MFunc *mf)
+{
+    FILE *out = e->out;
+    IrGlobal *g = mf->ir->sym;
+    Attr *attrs = mf->ir->obj ? mf->ir->obj->attrs : NULL;
+    Attr *sec = attr_named(attrs, "section");
+    fputc('\n', out);
+    if (sec && sec->string)
+        emit_named_section(e, sec->string, 1, 0);
+    else
+        fprintf(out, "\t.text\n");
+    emit_binding(e, g, "function");
+    fprintf(out, "\t.align\t16\n");
+    fprintf(out, "%s:\n", g->name);
+    fprintf(out, "\tpushq\t%%rbp\n\tmovq\t%%rsp, %%rbp\n");
+    if (mf->frame_size)
+        fprintf(out, "\tsubq\t$%lld, %%rsp\n", (long long)mf->frame_size);
+    for (int r = 0; r < R_NUM; r++)
+        if (mf->saved_regs & REG_BIT(r))
+            fprintf(out, "\tmovq\t%%%s, %lld(%%rbp)\n", reg_name(r, 8),
+                    (long long)mf->saved_off[r]);
+    for (MBlock *b = mf->blocks; b; b = b->next) {
+        print_label(e, mf, b);
+        fputs(":\n", out);
+        for (MInst *i = b->first; i; i = i->next)
+            emit_inst(e, mf, b, i);
+    }
+    fprintf(out, "\t.size\t%s, .-%s\n", g->name, g->name);
+
+    if (mf->tables.len) {
+        fprintf(out, "\t.section\t.rodata\n\t.align\t4\n");
+        for (size_t k = 0; k < mf->tables.len; k++) {
+            MJumpTable *t = mf->tables.data[k];
+            fprintf(out, "%s:\n", t->label);
+            for (int64_t j = 0; j < t->n; j++) {
+                fputs("\t.long\t", out);
+                print_label(e, mf, t->targets[j]);
+                fprintf(out, "-%s\n", t->label);
+            }
+        }
+    }
+    Attr *ctor = attr_named(attrs, "constructor");
+    if (ctor)
+        emit_init_array(e, g, ctor, ".init_array");
+    Attr *dtor = attr_named(attrs, "destructor");
+    if (dtor)
+        emit_init_array(e, g, dtor, ".fini_array");
+}
+
+/* ---- data ---- */
+
+static void emit_bytes(Emitter *e, const unsigned char *p, int64_t n)
+{
+    int64_t k = 0;
+    while (k < n) {
+        int64_t zeros = 0;
+        while (k + zeros < n && p[k + zeros] == 0)
+            zeros++;
+        if (zeros >= 8) {
+            fprintf(e->out, "\t.zero\t%lld\n", (long long)zeros);
+            k += zeros;
+            continue;
+        }
+        fputs("\t.byte\t", e->out);
+        for (int j = 0; j < 16 && k < n; j++, k++)
+            fprintf(e->out, "%s%u", j ? "," : "", p[k]);
+        fputc('\n', e->out);
+    }
+}
+
+void emit_data(Emitter *e, IrData *d)
+{
+    FILE *out = e->out;
+    IrGlobal *g = d->sym;
+    fputc('\n', out);
+    int tls = d->section == SEC_TDATA || d->section == SEC_TBSS;
+    if (d->section_name) {
+        emit_named_section(e, d->section_name, 0, tls);
+    } else {
+        switch (d->section) {
+        case SEC_DATA: fprintf(out, "\t.data\n"); break;
+        case SEC_RODATA: case SEC_STRING: fprintf(out, "\t.section\t.rodata\n"); break;
+        case SEC_BSS: fprintf(out, "\t.bss\n"); break;
+        case SEC_TDATA: fprintf(out, "\t.section\t.tdata,\"awT\",@progbits\n"); break;
+        case SEC_TBSS: fprintf(out, "\t.section\t.tbss,\"awT\",@nobits\n"); break;
+        }
+    }
+    emit_binding(e, g, tls ? "tls_object" : "object");
+    if (!is_internal_label(g->name))
+        fprintf(out, "\t.size\t%s, %lld\n", g->name, (long long)d->size);
+    fprintf(out, "\t.align\t%d\n", d->align);
+    fprintf(out, "%s:\n", g->name);
+    if (!d->bytes) {
+        if (d->size > 0)
+            fprintf(out, "\t.zero\t%lld\n", (long long)d->size);
+        return;
+    }
+    int64_t at = 0;
+    for (int k = 0; k < d->nrelocs; k++) {
+        IrReloc *r = &d->relocs[k];
+        emit_bytes(e, d->bytes + at, r->offset - at);
+        fprintf(out, "\t.quad\t%s", r->sym->name);
+        if (r->addend)
+            fprintf(out, "%+lld", (long long)r->addend);
+        fputc('\n', out);
+        at = r->offset + 8;
+    }
+    emit_bytes(e, d->bytes + at, d->size - at);
+}
+
+/* ---- declarations without a definition here ---- */
+
+void emit_symbols(Emitter *e, Program *prog)
+{
+    FILE *out = e->out;
+    int first = 1;
+    for (size_t k = 0; k < prog->objs.len; k++) {
+        Obj *o = prog->objs.data[k];
+        if (o->kind != OBJ_FUNC && o->kind != OBJ_VAR)
+            continue;
+        if (o->is_local || !o->name)
+            continue;
+        IrGlobal *g = o->ir;
+        const char *name = g ? g->name : o->asm_name ? o->asm_name : o->name;
+        Attr *alias = attr_named(o->attrs, "alias");
+        int weak = attr_named(o->attrs, "weak") != NULL;
+        int defined = g ? g->is_defined : 0;
+        if (!alias && (!weak || defined))
+            continue;
+        if (first)
+            fputc('\n', out);
+        first = 0;
+        if (alias && alias->string) {
+            if (weak)
+                fprintf(out, "\t.weak\t%s\n", name);
+            else if (o->linkage != LINK_INTERNAL)
+                fprintf(out, "\t.globl\t%s\n", name);
+            emit_visibility(e, name, o->attrs);
+            fprintf(out, "\t.type\t%s, @%s\n", name, o->kind == OBJ_FUNC ? "function" : "object");
+            fprintf(out, "\t.set\t%s, %s\n", name, alias->string);
+        } else {
+            fprintf(out, "\t.weak\t%s\n", name);
+        }
+    }
+}
