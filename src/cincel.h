@@ -144,6 +144,10 @@ _Noreturn void error_at(const char *file, int line, int col, const char *fmt, ..
 void warning_at(const char *file, int line, int col, const char *fmt, ...);
 _Noreturn void internal_error(const char *fmt, ...);
 
+/* Diagnostics at a token. */
+#define error_tok(t, ...) error_at((t)->file, (t)->line, (t)->col, __VA_ARGS__)
+#define warning_tok(t, ...) warning_at((t)->file, (t)->line, (t)->col, __VA_ARGS__)
+
 #define UNREACHABLE() internal_error("unreachable code reached at %s:%d", __FILE__, __LINE__)
 
 /* ---- headers.c: embedded headers (vault/CONTRACT.md, section 2.3) ---- */
@@ -318,6 +322,13 @@ size_t lex_punct(const char *s, int *punct);
 void lex_check_literal(const Token *t);
 /* Value of a character constant as #if sees it (C11 6.10.1p4). */
 int64_t lex_char_value(const Token *t, int *is_unsigned);
+/* Encoding prefix of a character constant or string literal: 0, '8' (u8),
+ * 'u', 'U' or 'L'. */
+int lex_literal_prefix(const Token *t);
+/* Appends the code units of string literal `t`, read with encoding prefix
+ * `prefix` (the prefix of the whole concatenated literal), to `out` as
+ * little-endian units of 1, 2 or 4 bytes; returns how many units it added. */
+size_t lex_string_units(const Token *t, int prefix, StrBuf *out);
 
 /* ---- pp.c: translation phase 4 (C11 6.10) ---- */
 
@@ -331,5 +342,318 @@ Token *pp_next(void);
 void pp_run(void);
 /* Writes the make rule of -M/-MD to job->dep_file (NULL: standard output). */
 void pp_write_deps(const CompileJob *job);
+
+/* ---- type.c: C11 types with the System V x86-64 layout ----
+ * Types are immutable once built, except that a struct, union or enum is
+ * completed in place through its shared Record. Qualified versions are
+ * copies that keep `unqual` pointing at the unqualified type. */
+
+typedef struct Type Type;
+typedef struct Member Member;
+typedef struct Record Record;
+typedef struct Node Node;
+typedef struct Obj Obj;
+typedef struct Attr Attr;
+typedef struct Initializer Initializer;
+
+typedef enum TypeKind {
+    TY_VOID,
+    TY_BOOL,
+    TY_CHAR, /* plain char: signed, but a distinct type */
+    TY_SCHAR,
+    TY_UCHAR,
+    TY_SHORT,
+    TY_USHORT,
+    TY_INT,
+    TY_UINT,
+    TY_LONG,
+    TY_ULONG,
+    TY_LLONG,
+    TY_ULLONG,
+    TY_FLOAT,
+    TY_DOUBLE,
+    TY_LDOUBLE, /* x87 80-bit, 16 bytes aligned to 16 */
+    TY_ENUM,
+    TY_PTR,
+    TY_ARRAY,
+    TY_FUNC,
+    TY_STRUCT,
+    TY_UNION
+} TypeKind;
+
+enum { Q_CONST = 1, Q_VOLATILE = 2, Q_RESTRICT = 4 };
+
+/* A GNU attribute as written: `aligned` and `packed` act on layout; the
+ * others are kept for code generation. Names are stored without the
+ * surrounding double underscores. */
+struct Attr {
+    Attr *next;
+    const char *name;
+    Token *tok;
+    int64_t value;      /* aligned(n), constructor(n), ...: -1 if absent */
+    const char *string; /* section("x"), alias("x"), visibility("x") */
+    Token **args;       /* raw argument tokens, without the parentheses */
+    size_t nargs;
+};
+
+/* Struct, union and enum types share one record per tag declaration. */
+struct Record {
+    TypeKind kind; /* TY_STRUCT, TY_UNION or TY_ENUM */
+    const char *tag; /* NULL if the type has no tag */
+    Token *tok;
+    int complete;
+    int being_defined; /* between `{` and `}` */
+    int packed;
+    int attr_align;  /* from aligned attributes; 0 if none */
+    int has_flex;    /* the last member is a flexible array */
+    int64_t size;
+    int align;
+    Member *members; /* struct and union */
+    Type *enum_base; /* enum: compatible integer type */
+    Attr *attrs;
+};
+
+struct Member {
+    Member *next;
+    const char *name; /* NULL: unnamed bit-field or anonymous struct/union */
+    Token *tok;
+    Type *type;
+    int64_t offset;   /* bytes from the start of the record */
+    int align;        /* alignment used for this member */
+    int explicit_align; /* _Alignas or aligned attribute; 0 if none */
+    int packed;
+    int is_bitfield;
+    int bit_width;
+    /* Bit-fields: `offset` is the first byte of the storage unit (of the
+     * declared type's size) that holds the field, and bit_offset counts from
+     * its least significant bit. In a packed record a field may cross the
+     * unit; then `offset` is the byte of its first bit. */
+    int bit_offset;
+};
+
+struct Type {
+    TypeKind kind;
+    unsigned quals;  /* Q_* */
+    int attr_align;  /* aligned attribute on a typedef; 0: natural alignment */
+    Type *unqual;    /* the unqualified type (itself if unqualified) */
+    Type *base;      /* pointee, element or return type */
+    Record *rec;     /* struct, union, enum */
+    /* Arrays. len is -1 for an unknown size; a variable length array has
+     * vla_len, evaluated at run time where the declarator appears. */
+    int64_t len;
+    Node *vla_len;
+    int is_vla;
+    int vla_star;    /* [*] in a prototype */
+    /* Functions. Parameter types are already adjusted (C11 6.7.6.3p7-8). */
+    Type **params;
+    int nparams;
+    int variadic;
+    int has_proto;
+    int kr_def;      /* comes from a K&R definition: params hold its types */
+};
+
+extern Type *ty_void, *ty_bool, *ty_char, *ty_schar, *ty_uchar, *ty_short, *ty_ushort,
+    *ty_int, *ty_uint, *ty_long, *ty_ulong, *ty_llong, *ty_ullong, *ty_float, *ty_double,
+    *ty_ldouble;
+/* size_t, ptrdiff_t, wchar_t, char16_t and char32_t of the x86-64 ABI. */
+#define ty_size_t ty_ulong
+#define ty_ptrdiff_t ty_long
+#define ty_wchar_t ty_int
+#define ty_char16_t ty_ushort
+#define ty_char32_t ty_uint
+
+/* The maximum alignment of `aligned` without an argument. */
+#define BIGGEST_ALIGNMENT 16
+
+Type *type_qualified(Type *t, unsigned quals); /* adds quals */
+Type *type_unqualified(Type *t);
+Type *type_with_quals(Type *t, unsigned quals); /* replaces quals */
+Type *pointer_to(Type *base);
+Type *array_of(Type *base, int64_t len);
+Type *vla_of(Type *base, Node *len);
+Type *func_type(Type *ret, Type **params, int nparams, int variadic, int has_proto);
+Type *record_type(TypeKind kind, const char *tag, Token *tok);
+Type *va_list_type(void);
+
+int64_t type_size(Type *t);   /* -1 if incomplete, void or a function */
+int type_align(Type *t);      /* 0 if it has no alignment */
+int type_is_integer(Type *t); /* includes _Bool, char and enums */
+int type_is_signed(Type *t);
+int type_is_float(Type *t);
+int type_is_arith(Type *t);
+int type_is_scalar(Type *t);
+int type_is_record(Type *t);  /* struct or union */
+int type_is_complete(Type *t);
+int type_is_object(Type *t);  /* not a function type */
+int type_is_vm(Type *t);      /* variably modified */
+int type_is_void_ptr(Type *t);
+int type_int_rank(Type *t);
+
+Type *int_promote(Type *t);
+Type *arith_conv(Type *a, Type *b); /* C11 6.3.1.8 */
+Type *default_arg_promote(Type *t); /* C11 6.5.2.2p6 */
+Type *decay(Type *t);               /* array to pointer, function to pointer */
+
+int type_compatible(Type *a, Type *b); /* C11 6.2.7 */
+Type *type_composite(Type *a, Type *b);
+int type_same(Type *a, Type *b); /* the same type (typedef redefinition) */
+
+/* Layout of a struct or union whose members are set (C11 6.7.2.1 and the
+ * System V ABI 3.1.2); also checks the member constraints. */
+void record_layout(Record *r);
+/* Finds `name` in a struct or union, through anonymous members. Writes the
+ * path of members from the outermost (at most `max` entries) and returns
+ * its length; 0 if there is no such member. */
+int record_find(Type *t, const char *name, Member **path, int max);
+
+/* Appends a readable spelling of `t` ("int *", "struct s [3]"). */
+void type_print(StrBuf *sb, Type *t);
+/* The same as a fresh string in the translation-unit arena. */
+const char *type_str(Type *t);
+
+/* ---- parse*.c: syntax and semantics to a typed AST ---- */
+
+typedef enum NodeKind {
+    /* expressions */
+    ND_NUM,      /* integer constant: ival */
+    ND_FNUM,     /* floating constant: fval */
+    ND_STR,      /* string literal: str, strlen (units, with the NUL) */
+    ND_VAR,      /* object or function: var */
+    ND_ADD, ND_SUB, ND_MUL, ND_DIV, ND_MOD, ND_SHL, ND_SHR,
+    ND_BITAND, ND_BITOR, ND_BITXOR,
+    ND_EQ, ND_NE, ND_LT, ND_LE, ND_GT, ND_GE,
+    ND_LOGAND, ND_LOGOR,
+    ND_NEG, ND_BITNOT, ND_NOT,
+    ND_ADDR, ND_DEREF,
+    ND_CAST,     /* explicit or implicit conversion to `type` */
+    ND_MEMBER,   /* lhs.member */
+    ND_ASSIGN,
+    ND_COMPOUND_ASSIGN, /* lhs op= rhs; `op` holds the NodeKind */
+    ND_PRE_INC, ND_PRE_DEC, ND_POST_INC, ND_POST_DEC,
+    ND_COND,     /* cond ? then : els */
+    ND_COMMA,
+    ND_CALL,     /* lhs(args) */
+    ND_SIZEOF_VLA, /* sizeof of a variably modified type: sizeof_type */
+    ND_COMPOUND_LIT, /* (type){...}: var holds the unnamed object */
+    ND_STMT_EXPR,    /* ({ ... }): body */
+    ND_VA_START, ND_VA_ARG, ND_VA_END, ND_VA_COPY,
+    /* statements */
+    ND_BLOCK,    /* body: list of items */
+    ND_DECL,     /* declaration of var, with its initializer */
+    ND_EXPR_STMT,
+    ND_NULL_STMT,
+    ND_IF, ND_WHILE, ND_DO, ND_FOR, ND_SWITCH,
+    ND_CASE,     /* ival..ival_hi, then body */
+    ND_DEFAULT,
+    ND_BREAK, ND_CONTINUE,
+    ND_GOTO,     /* label name */
+    ND_LABEL,    /* label name, then body */
+    ND_RETURN
+} NodeKind;
+
+struct Node {
+    NodeKind kind;
+    Token *tok;
+    Type *type;   /* expressions */
+    Node *next;   /* next argument or block item */
+    Node *lhs, *rhs;
+    Node *cond, *then, *els, *init, *inc, *body;
+    Node *args;
+    int op;
+    int64_t ival, ival_hi;
+    long double fval;
+    const char *str;
+    size_t strlen;
+    Obj *var;
+    Member *member;
+    Type *sizeof_type;
+    Initializer *initz;
+    const char *label;
+};
+
+/* Initializers as written (C11 6.7.9); their layout over the object is
+ * computed when the declaration is lowered. */
+typedef struct Designator Designator;
+struct Designator {
+    Designator *next;
+    Token *tok;
+    const char *field; /* .field */
+    Node *index;       /* [index] */
+    Node *index_hi;    /* [index ... index_hi] (GNU range) */
+};
+
+struct Initializer {
+    Token *tok;
+    Node *expr;               /* a single expression, or NULL for { ... } */
+    Initializer *items;       /* { ... }: first item */
+    Initializer *next;        /* next item in the enclosing list */
+    Designator *designators;  /* of this item */
+};
+
+typedef enum ObjKind {
+    OBJ_VAR,
+    OBJ_FUNC,
+    OBJ_TYPEDEF,
+    OBJ_ENUM_CONST
+} ObjKind;
+
+typedef enum Linkage {
+    LINK_NONE,
+    LINK_INTERNAL,
+    LINK_EXTERNAL
+} Linkage;
+
+typedef enum StorageClass {
+    SC_NONE,
+    SC_TYPEDEF,
+    SC_EXTERN,
+    SC_STATIC,
+    SC_AUTO,
+    SC_REGISTER
+} StorageClass;
+
+/* One entity. Declarations of the same entity with linkage share one Obj,
+ * whose type is the composite of all of them. */
+struct Obj {
+    ObjKind kind;
+    const char *name;
+    Token *tok;        /* first declaration */
+    Type *type;
+    Linkage linkage;
+    StorageClass storage; /* as written in the first declaration */
+    int is_local;      /* block or prototype scope, no linkage */
+    int is_param;
+    int param_vla_star; /* a parameter declared with [*] before adjustment */
+    int is_static_storage; /* static or thread storage duration */
+    int is_thread_local;
+    int is_inline;     /* some file-scope declaration says inline */
+    int all_inline;    /* every file-scope declaration says inline, none extern */
+    int is_noreturn;
+    int is_defined;    /* has an initializer or a body */
+    int is_tentative;  /* file-scope declaration without initializer nor extern */
+    int is_used;
+    int align;         /* _Alignas or aligned attribute; 0: the type's */
+    int64_t enum_value;
+    const char *asm_name; /* __asm__("name"); NULL if none */
+    Attr *attrs;
+    Initializer *init;
+    /* Functions with a body. */
+    Obj **params;
+    int nparams;
+    Node *body;
+    Obj *locals_head; /* every local object of the function, in order */
+    Obj *next_local;
+};
+
+typedef Vec(Obj *) ObjVec;
+
+/* The result of parsing one translation unit: file-scope entities with
+ * linkage or static storage duration, in order of first declaration. */
+typedef struct Program {
+    ObjVec objs;
+} Program;
+
+/* Parses the whole preprocessed input started by pp_begin. */
+Program *parse_program(const Options *opt);
 
 #endif

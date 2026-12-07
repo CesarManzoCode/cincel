@@ -877,3 +877,47 @@ int64_t lex_char_value(const Token *t, int *is_unsigned)
         return (int64_t)value;
     }
 }
+
+int lex_literal_prefix(const Token *t)
+{
+    const char *p, *end;
+    return literal_prefix(t, &p, &end);
+}
+
+static void put_unit(StrBuf *out, uint32_t v, int size)
+{
+    for (int i = 0; i < size; i++)
+        sb_putc(out, (int)((v >> (8 * i)) & 0xFF));
+}
+
+size_t lex_string_units(const Token *t, int prefix, StrBuf *out)
+{
+    const char *p, *end;
+    literal_prefix(t, &p, &end);
+    int size = prefix == 'u' ? 2 : (prefix == 'U' || prefix == 'L') ? 4 : 1;
+    size_t count = 0;
+    while (p < end) {
+        int is_cp;
+        uint32_t v = decode_char(t, &p, prefix, &is_cp);
+        if (size == 1) {
+            if (is_cp) {
+                char enc[4];
+                size_t n = utf8_encode(v, enc);
+                sb_append(out, enc, n);
+                count += n;
+            } else {
+                sb_putc(out, (int)(v & 0xFF));
+                count++;
+            }
+        } else if (size == 2 && is_cp && v > 0xFFFF) {
+            v -= 0x10000;
+            put_unit(out, 0xD800 | (v >> 10), 2);
+            put_unit(out, 0xDC00 | (v & 0x3FF), 2);
+            count += 2;
+        } else {
+            put_unit(out, v, size);
+            count++;
+        }
+    }
+    return count;
+}

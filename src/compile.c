@@ -25,9 +25,9 @@ int compile_c(const Options *opt, const CompileJob *job)
         return 0;
     }
 
-    while (pp_next()->kind != TK_EOF)
-        continue;
+    Program *prog = parse_program(opt);
+    (void)prog;
     if (opt->dep_mode != DEP_NONE)
         pp_write_deps(job);
-    internal_error("%s: C compilation is not implemented yet", job->input);
+    internal_error("%s: code generation is not implemented yet", job->input);
 }

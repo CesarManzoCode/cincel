@@ -8,6 +8,11 @@ Fuente única de lo que cincel no hace o no demuestra. Ningún otro archivo repi
 - No implementa ensamblador en línea, funciones anidadas, etiquetas como valores, tipos vectoriales, `__int128`, tipos `_FloatN`, `__builtin_apply` ni `#pragma pack`.
 - No define `__GNUC__`: los programas que esconden código detrás de esa macro toman su camino portable.
 - `__DATE__` y `__TIME__` valen la época 0 salvo que se defina `SOURCE_DATE_EPOCH`.
+- Las violaciones de restricción de C11 en declaraciones son errores aunque gcc las acepte como extensión: enumeradores fuera del rango de `int`, `enum etiqueta` antes de su definición, arreglos de tamaño cero, una estructura con miembro de arreglo flexible dentro de otra estructura o de un arreglo, estructuras sin miembros con nombre, `{}` vacío y constantes decimales que no caben en `long long`. Código de terceros que dependa de esas extensiones no compila.
+- `-fpermissive` no baja a aviso la pérdida de calificadores entre punteros (por ejemplo, de `const char *` a `char *`): sigue siendo error.
+- De los atributos solo actúan `aligned`, `packed`, `noreturn`, `weak`, `alias`, `section`, `visibility`, `constructor`, `destructor`, `used` y `unused`; los demás se analizan y se ignoran, entre ellos `mode` y `vector_size`, que en gcc cambian el tipo declarado.
+- Las etiquetas `__asm__("nombre")` en variables locales automáticas se rechazan: en gcc declaran variables de registro, que pertenecen al ensamblador en línea.
+- El analizador descarta los `#pragma` (incluidos `#pragma STDC ...`).
 
 ## Preprocesador
 
