@@ -15,7 +15,7 @@ SRCS := $(sort $(wildcard src/*.c))
 OBJS := $(patsubst src/%.c,$(BUILDDIR)/obj/%.o,$(SRCS))
 HDRS := $(wildcard src/*.h)
 
-.PHONY: all check fetch clean
+.PHONY: all check fetch verify clean
 
 all: $(BUILDDIR)/cincel
 
@@ -32,6 +32,10 @@ check:
 
 fetch:
 	$(PYTHON) scripts/fetch.py
+
+# Every harness of scripts/, without network; raw outputs in build/verify/.
+verify: all
+	CINCEL=$(BUILDDIR)/cincel $(PYTHON) scripts/verify.py
 
 clean:
 	rm -rf $(BUILDDIR) $(CHECK_BUILDDIR)

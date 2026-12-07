@@ -3,6 +3,7 @@
  * and initializers as written (6.7.9). */
 #include "parse.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 static Node *parse_cast(void);
@@ -1444,6 +1445,388 @@ static Node *parse_builtin(Keyword kw, Token *t)
     }
 }
 
+/* ---- builtins of CONTRACT 2.6 named by identifiers ---- */
+
+/* Builtins that name a libc function: a call to that function under the
+ * builtin's name, with the prototype the libc gives it. Signature letters:
+ * v void, i int, l long, L long long, z size_t, p void *, P const void *,
+ * c char *, C const char *, and a final '.' for `...`; the first letter is
+ * the result. */
+typedef struct LibBuiltin {
+    const char *name;
+    const char *sig;
+    int noreturn;
+} LibBuiltin;
+
+static const LibBuiltin lib_builtins[] = {
+    {"abort", "v", 1}, {"exit", "vi", 1}, {"alloca", "pz", 0},
+    {"memcpy", "ppPz", 0}, {"memset", "ppiz", 0}, {"memcmp", "iPPz", 0},
+    {"memmove", "ppPz", 0}, {"strlen", "zC", 0}, {"strcmp", "iCC", 0},
+    {"strcpy", "ccC", 0}, {"printf", "iC.", 0}, {"puts", "iC", 0},
+    {"putchar", "ii", 0}, {"malloc", "pz", 0}, {"free", "vp", 0},
+    {"abs", "ii", 0}, {"labs", "ll", 0}, {"llabs", "LL", 0},
+};
+
+static Type *sig_type(char c)
+{
+    switch (c) {
+    case 'v': return ty_void;
+    case 'i': return ty_int;
+    case 'l': return ty_long;
+    case 'L': return ty_llong;
+    case 'z': return ty_size_t;
+    case 'p': return pointer_to(ty_void);
+    case 'P': return pointer_to(type_qualified(ty_void, Q_CONST));
+    case 'c': return pointer_to(ty_char);
+    default: return pointer_to(type_qualified(ty_char, Q_CONST));
+    }
+}
+
+/* The function object of a libc builtin, made on first use. Its assembler
+ * name is the libc function's, so the call goes to the libc. */
+static Obj *lib_builtin(Token *t, const LibBuiltin *b)
+{
+    Obj *e = map_get(&ps.linked, t->text, t->len);
+    if (e)
+        return e;
+    Type **params = arena_alloc(&tu_arena, sizeof(Type *) * 4);
+    int n = 0, variadic = 0;
+    for (const char *s = b->sig + 1; *s; s++) {
+        if (*s == '.')
+            variadic = 1;
+        else
+            params[n++] = sig_type(*s);
+    }
+    e = arena_alloc(&tu_arena, sizeof *e);
+    e->kind = OBJ_FUNC;
+    e->name = t->text;
+    e->asm_name = intern_cstr(b->name);
+    e->tok = t;
+    e->type = func_type(sig_type(b->sig[0]), params, n, variadic, 1);
+    e->linkage = LINK_EXTERNAL;
+    e->is_noreturn = b->noreturn;
+    map_put(&ps.linked, t->text, t->len, e);
+    vec_push(&ps.prog->objs, e);
+    return e;
+}
+
+/* Forms of the builtins computed in place. */
+enum {
+    F_EXPECT, F_TRAP, F_ASSUME_ALIGNED, F_PREFETCH, F_OBJECT_SIZE, F_INF, F_NAN,
+    F_INT, F_FLOAT, F_COPYSIGN, F_CLASS, F_OVERFLOW
+};
+
+typedef struct InlineBuiltin {
+    const char *name;
+    int form;
+    int op;      /* BuiltinOp */
+    Type **type; /* parameter type (F_INT, F_FLOAT, F_COPYSIGN); result (F_INF, F_NAN) */
+} InlineBuiltin;
+
+static const InlineBuiltin inline_builtins[] = {
+    {"expect", F_EXPECT, 0, NULL},
+    {"trap", F_TRAP, BI_TRAP, NULL}, {"unreachable", F_TRAP, BI_TRAP, NULL},
+    {"assume_aligned", F_ASSUME_ALIGNED, 0, NULL},
+    {"prefetch", F_PREFETCH, 0, NULL},
+    {"object_size", F_OBJECT_SIZE, 0, NULL},
+    {"huge_val", F_INF, 0, &ty_double}, {"huge_valf", F_INF, 0, &ty_float},
+    {"huge_vall", F_INF, 0, &ty_ldouble},
+    {"inf", F_INF, 0, &ty_double}, {"inff", F_INF, 0, &ty_float},
+    {"infl", F_INF, 0, &ty_ldouble},
+    {"nan", F_NAN, 0, &ty_double}, {"nanf", F_NAN, 0, &ty_float},
+    {"nanl", F_NAN, 0, &ty_ldouble},
+    {"bswap16", F_INT, BI_BSWAP, &ty_ushort}, {"bswap32", F_INT, BI_BSWAP, &ty_uint},
+    {"bswap64", F_INT, BI_BSWAP, &ty_ulong},
+    {"clz", F_INT, BI_CLZ, &ty_uint}, {"clzl", F_INT, BI_CLZ, &ty_ulong},
+    {"clzll", F_INT, BI_CLZ, &ty_ullong},
+    {"ctz", F_INT, BI_CTZ, &ty_uint}, {"ctzl", F_INT, BI_CTZ, &ty_ulong},
+    {"ctzll", F_INT, BI_CTZ, &ty_ullong},
+    {"popcount", F_INT, BI_POPCOUNT, &ty_uint}, {"popcountl", F_INT, BI_POPCOUNT, &ty_ulong},
+    {"popcountll", F_INT, BI_POPCOUNT, &ty_ullong},
+    {"ffs", F_INT, BI_FFS, &ty_int}, {"ffsl", F_INT, BI_FFS, &ty_long},
+    {"ffsll", F_INT, BI_FFS, &ty_llong},
+    {"fabs", F_FLOAT, BI_FABS, &ty_double}, {"fabsf", F_FLOAT, BI_FABS, &ty_float},
+    {"fabsl", F_FLOAT, BI_FABS, &ty_ldouble},
+    {"copysign", F_COPYSIGN, BI_COPYSIGN, &ty_double},
+    {"copysignf", F_COPYSIGN, BI_COPYSIGN, &ty_float},
+    {"copysignl", F_COPYSIGN, BI_COPYSIGN, &ty_ldouble},
+    {"isnan", F_CLASS, BI_ISNAN, NULL}, {"isnanf", F_CLASS, BI_ISNAN, NULL},
+    {"isnanl", F_CLASS, BI_ISNAN, NULL},
+    {"isinf", F_CLASS, BI_ISINF, NULL}, {"isinff", F_CLASS, BI_ISINF, NULL},
+    {"isinfl", F_CLASS, BI_ISINF, NULL},
+    {"signbit", F_CLASS, BI_SIGNBIT, NULL}, {"signbitf", F_CLASS, BI_SIGNBIT, NULL},
+    {"signbitl", F_CLASS, BI_SIGNBIT, NULL},
+    {"add_overflow", F_OVERFLOW, BI_ADD_OVERFLOW, NULL},
+    {"sub_overflow", F_OVERFLOW, BI_SUB_OVERFLOW, NULL},
+    {"mul_overflow", F_OVERFLOW, BI_MUL_OVERFLOW, NULL},
+};
+
+static Node *builtin_node(int op, Type *t, Token *tok, Node *args)
+{
+    Node *n = new_node(ND_BUILTIN, tok);
+    n->op = op;
+    n->type = t;
+    n->args = args;
+    return n;
+}
+
+static Node *float_node(long double v, Type *t, Token *tok)
+{
+    Node *n = new_node(ND_FNUM, tok);
+    n->fval = v;
+    n->type = t;
+    return n;
+}
+
+/* `value`, after evaluating `first` for its side effects; `first` is
+ * dropped when it is a constant. */
+static Node *discard_then(Node *first, Node *value)
+{
+    int64_t v;
+    if (first->kind == ND_FNUM || (type_is_integer(first->type) && eval_int_const(first, &v)))
+        return value;
+    Node *n = new_node(ND_COMMA, first->tok);
+    n->lhs = first;
+    n->rhs = value;
+    n->type = value->type;
+    return n;
+}
+
+/* The value of `n` if it is a floating constant, possibly converted from
+ * an integer or another floating constant, rounded to its type. */
+static int float_const(Node *n, long double *v)
+{
+    if (n->kind == ND_FNUM) {
+        *v = n->fval;
+        return 1;
+    }
+    if (n->kind == ND_NEG && type_is_float(n->type) && float_const(n->lhs, v)) {
+        *v = -*v;
+        return 1;
+    }
+    if (n->kind != ND_CAST || !type_is_float(n->type))
+        return 0;
+    int64_t i;
+    if (type_is_integer(n->lhs->type) && eval_int_const(n->lhs, &i))
+        *v = type_is_signed(n->lhs->type) ? (long double)i : (long double)(uint64_t)i;
+    else if (!float_const(n->lhs, v))
+        return 0;
+    if (n->type->kind == TY_FLOAT)
+        *v = (float)*v;
+    else if (n->type->kind == TY_DOUBLE)
+        *v = (double)*v;
+    return 1;
+}
+
+/* The sign of a value of the x87 format cincel itself is built with
+ * (CONTRACT 2.7: x86-64 only), read and written in its bytes so that no
+ * libm function is needed (CONTRACT 2.9). */
+static int ld_signbit(long double x)
+{
+    unsigned char b[sizeof(long double)];
+    memcpy(b, &x, sizeof b);
+    return b[9] >> 7;
+}
+
+static long double ld_with_sign(long double x, int neg)
+{
+    unsigned char b[sizeof(long double)];
+    memcpy(b, &x, sizeof b);
+    b[9] = (unsigned char)((b[9] & 0x7f) | (neg ? 0x80 : 0));
+    memcpy(&x, b, sizeof b);
+    return x;
+}
+
+/* Folds a bit builtin on constant `v` of parameter type `t`. */
+static int64_t fold_bits(int op, int64_t v, Type *t)
+{
+    int w = (int)type_size(t) * 8;
+    uint64_t u = w == 64 ? (uint64_t)v : (uint64_t)v & (((uint64_t)1 << w) - 1);
+    int64_t r = 0;
+    switch (op) {
+    case BI_BSWAP: {
+        uint64_t s = 0;
+        for (int i = 0; i < w / 8; i++)
+            s |= ((u >> (8 * i)) & 0xff) << (8 * (w / 8 - 1 - i));
+        return wrap_to_type((int64_t)s, t);
+    }
+    case BI_CLZ:
+        while (r < w && !(u & ((uint64_t)1 << (w - 1 - r))))
+            r++;
+        return r;
+    case BI_CTZ:
+        while (r < w && !(u & ((uint64_t)1 << r)))
+            r++;
+        return r;
+    case BI_POPCOUNT:
+        for (; u; u &= u - 1)
+            r++;
+        return r;
+    default: /* BI_FFS */
+        if (!u)
+            return 0;
+        while (!(u & ((uint64_t)1 << r)))
+            r++;
+        return r + 1;
+    }
+}
+
+static Node *builtin_arg(Type *to, Token *t)
+{
+    return assign_conv(parse_assign(), to, t, "passing argument of");
+}
+
+static Node *parse_inline_builtin(Token *t, const InlineBuiltin *b)
+{
+    expect_punct(P_LPAREN);
+    Node *n;
+    long double x = 0, y = 0;
+    switch (b->form) {
+    case F_EXPECT: {
+        Node *e = builtin_arg(ty_long, t);
+        expect_punct(P_COMMA);
+        n = discard_then(builtin_arg(ty_long, t), e);
+        break;
+    }
+    case F_TRAP:
+        n = builtin_node(BI_TRAP, ty_void, t, NULL);
+        break;
+    case F_ASSUME_ALIGNED: {
+        Node *p = builtin_arg(pointer_to(type_qualified(ty_void, Q_CONST)), t);
+        n = new_cast(p, pointer_to(ty_void));
+        while (accept_punct(P_COMMA))
+            n = discard_then(builtin_arg(ty_size_t, t), n);
+        break;
+    }
+    case F_PREFETCH: {
+        Node *p = builtin_arg(pointer_to(type_qualified(ty_void, Q_CONST)), t);
+        n = new_cast(p, ty_void);
+        while (accept_punct(P_COMMA))
+            parse_int_const("argument of '__builtin_prefetch'");
+        break;
+    }
+    case F_OBJECT_SIZE: {
+        /* Nothing is known about any object: (size_t)-1 for the maximum
+         * kinds 0 and 1, 0 for the minimum kinds 2 and 3. The pointer is
+         * not evaluated. */
+        Node *p = rvalue(parse_assign());
+        if (p->type->kind != TY_PTR)
+            error_tok(p->tok, "first argument of '%s' is not a pointer", t->text);
+        expect_punct(P_COMMA);
+        int64_t k = parse_int_const("second argument of '__builtin_object_size'");
+        if (k < 0 || k > 3)
+            error_tok(t, "second argument of '%s' is not in the range 0 to 3", t->text);
+        n = new_int(k < 2 ? -1 : 0, ty_size_t, t);
+        break;
+    }
+    case F_INF:
+        n = float_node(strtold("inf", NULL), *b->type, t);
+        break;
+    case F_NAN: {
+        /* As strtod("NAN(s)"), the payload read by the libc (C11 7.22.1.3). */
+        if (peek(0)->kind != TK_STRING)
+            error_tok(peek(0), "argument of '%s' is not a string literal", t->text);
+        Node *s = parse_string();
+        if (type_size(s->type->base) != 1)
+            error_tok(s->tok, "argument of '%s' is not a character string", t->text);
+        char *text = s->str[0] ? format("NAN(%s)", s->str) : format("NAN");
+        long double v;
+        if (*b->type == ty_float)
+            v = strtof(text, NULL);
+        else if (*b->type == ty_double)
+            v = strtod(text, NULL);
+        else
+            v = strtold(text, NULL);
+        free(text);
+        n = float_node(v, *b->type, t);
+        break;
+    }
+    case F_INT: {
+        Node *e = builtin_arg(*b->type, t);
+        Type *rt = b->op == BI_BSWAP ? *b->type : ty_int;
+        int64_t v;
+        if (eval_int_const(e, &v))
+            n = new_int(fold_bits(b->op, v, *b->type), rt, t);
+        else
+            n = builtin_node(b->op, rt, t, e);
+        break;
+    }
+    case F_FLOAT: {
+        Node *e = builtin_arg(*b->type, t);
+        if (float_const(e, &x))
+            n = float_node(ld_with_sign(x, 0), *b->type, t);
+        else
+            n = builtin_node(BI_FABS, *b->type, t, e);
+        break;
+    }
+    case F_COPYSIGN: {
+        Node *a = builtin_arg(*b->type, t);
+        expect_punct(P_COMMA);
+        Node *s = builtin_arg(*b->type, t);
+        if (float_const(a, &x) && float_const(s, &y)) {
+            n = float_node(ld_with_sign(x, ld_signbit(y)), *b->type, t);
+        } else {
+            a->next = s;
+            n = builtin_node(BI_COPYSIGN, *b->type, t, a);
+        }
+        break;
+    }
+    case F_CLASS: {
+        Node *e = rvalue(parse_assign());
+        if (!type_is_float(e->type))
+            error_tok(e->tok, "non-floating-point argument in call to '%s'", t->text);
+        if (float_const(e, &x)) {
+            long double inf = strtold("inf", NULL);
+            int r = b->op == BI_ISNAN   ? x != x
+                    : b->op == BI_ISINF ? x == inf || x == -inf
+                                        : ld_signbit(x);
+            n = new_int(r, ty_int, t);
+        } else {
+            n = builtin_node(b->op, ty_int, t, e);
+        }
+        break;
+    }
+    default: { /* F_OVERFLOW: (a, b, &result), a and b of any integer types */
+        Node *a = rvalue(parse_assign());
+        expect_punct(P_COMMA);
+        Node *c = rvalue(parse_assign());
+        expect_punct(P_COMMA);
+        Node *r = rvalue(parse_assign());
+        if (!type_is_integer(a->type) || !type_is_integer(c->type))
+            error_tok(t, "operands of '%s' are not integers", t->text);
+        Type *rt = r->type->kind == TY_PTR ? r->type->base : NULL;
+        if (!rt || !type_is_integer(rt) || rt->kind == TY_BOOL || rt->kind == TY_ENUM)
+            error_tok(r->tok, "third argument of '%s' does not have pointer to integer type",
+                      t->text);
+        if (rt->quals & Q_CONST)
+            error_tok(r->tok, "third argument of '%s' points to a const-qualified object",
+                      t->text);
+        a->next = c;
+        c->next = r;
+        n = builtin_node(b->op, ty_bool, t, a);
+        break;
+    }
+    }
+    expect_punct(P_RPAREN);
+    return n;
+}
+
+/* A builtin named by identifier `t` (already consumed), or NULL if `t`
+ * names none. */
+static Node *parse_named_builtin(Token *t)
+{
+    if (strncmp(t->text, "__builtin_", 10) != 0)
+        return NULL;
+    const char *name = t->text + 10;
+    for (size_t i = 0; i < sizeof lib_builtins / sizeof lib_builtins[0]; i++)
+        if (!strcmp(name, lib_builtins[i].name))
+            return new_var_node(lib_builtin(t, &lib_builtins[i]), t);
+    for (size_t i = 0; i < sizeof inline_builtins / sizeof inline_builtins[0]; i++)
+        if (!strcmp(name, inline_builtins[i].name))
+            return parse_inline_builtin(t, &inline_builtins[i]);
+    return NULL;
+}
+
 static Node *parse_stmt_expr(Token *t)
 {
     if (!ps.fn)
@@ -1525,6 +1908,9 @@ static Node *parse_primary(void)
         next_tok();
         Obj *o = lookup_ident(t->text);
         if (!o) {
+            Node *b = parse_named_builtin(t);
+            if (b)
+                return b;
             if (at_punct(P_LPAREN))
                 o = implicit_function(t);
             else

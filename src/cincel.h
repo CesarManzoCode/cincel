@@ -538,6 +538,7 @@ typedef enum NodeKind {
     ND_COMPOUND_LIT, /* (type){...}: var holds the unnamed object */
     ND_STMT_EXPR,    /* ({ ... }): body */
     ND_VA_START, ND_VA_ARG, ND_VA_END, ND_VA_COPY,
+    ND_BUILTIN,  /* a builtin of CONTRACT 2.6 computed inline: op (BuiltinOp), args */
     /* statements */
     ND_BLOCK,    /* body: list of items */
     ND_DECL,     /* declaration of var, with its initializer; var may also be
@@ -553,6 +554,21 @@ typedef enum NodeKind {
     ND_LABEL,    /* label name, then body */
     ND_RETURN
 } NodeKind;
+
+/* The builtins of CONTRACT 2.6 that ND_BUILTIN computes in place. The
+ * operands in `args` are already converted to the parameter type (the bit
+ * operations take the unsigned type of their width; ffs the signed one),
+ * except for the overflow builtins, whose operands keep their own types and
+ * whose third operand points to the result. */
+typedef enum BuiltinOp {
+    BI_TRAP,      /* __builtin_trap, __builtin_unreachable */
+    BI_BSWAP,     /* bswap16/32/64 */
+    BI_CLZ, BI_CTZ, BI_POPCOUNT, BI_FFS,
+    BI_FABS,      /* fabs, fabsf, fabsl */
+    BI_COPYSIGN,  /* copysign, copysignf, copysignl */
+    BI_ISNAN, BI_ISINF, BI_SIGNBIT, /* any floating type; int result */
+    BI_ADD_OVERFLOW, BI_SUB_OVERFLOW, BI_MUL_OVERFLOW
+} BuiltinOp;
 
 struct Node {
     NodeKind kind;

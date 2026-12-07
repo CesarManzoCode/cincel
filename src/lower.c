@@ -19,6 +19,7 @@
 #include "ir.h"
 #include "parse.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /* ---- unit state ---- */
@@ -1219,6 +1220,245 @@ static int gen_va(Node *n)
     }
 }
 
+/* ---- builtins computed in place (CONTRACT 2.6) ---- */
+
+/* t op a, imm */
+static int op_imm(IrOp op, IrType t, int a, int64_t imm)
+{
+    int c = iconst(t, imm);
+    return emit_val(op, t, a, c);
+}
+
+/* The number of bits set in x (i32 or i64), as an i32: the bit-parallel
+ * sum, with no instruction beyond the x86-64 baseline. */
+static int popcount_val(int x, IrType t)
+{
+    int s = op_imm(IR_SHR, t, x, 1);
+    s = op_imm(IR_AND, t, s, (int64_t)0x5555555555555555);
+    x = emit_val(IR_SUB, t, x, s);
+    int lo = op_imm(IR_AND, t, x, (int64_t)0x3333333333333333);
+    s = op_imm(IR_SHR, t, x, 2);
+    s = op_imm(IR_AND, t, s, (int64_t)0x3333333333333333);
+    x = emit_val(IR_ADD, t, lo, s);
+    s = op_imm(IR_SHR, t, x, 4);
+    x = emit_val(IR_ADD, t, x, s);
+    x = op_imm(IR_AND, t, x, (int64_t)0x0f0f0f0f0f0f0f0f);
+    x = op_imm(IR_MUL, t, x, (int64_t)0x0101010101010101);
+    x = op_imm(IR_SHR, t, x, ir_type_size(t) * 8 - 8);
+    return t == IT_I64 ? emit_conv(IR_TRUNC, IT_I64, IT_I32, x) : x;
+}
+
+/* Byte offset of the sign bit's byte in a value of floating type t. */
+static int sign_byte(IrType t)
+{
+    return t == IT_F32 ? 3 : t == IT_F64 ? 7 : 9;
+}
+
+/* The byte holding the sign of the value in slot s, widened to i32. */
+static int load_sign_byte(IrSlot *s, IrType t)
+{
+    int addr = slot_addr(s);
+    addr = padd_const(addr, sign_byte(t));
+    int b = emit_load(addr, IT_I8, 1, 0);
+    return emit_conv(IR_ZEXT, IT_I8, IT_I32, b);
+}
+
+static int gen_bits(Node *n)
+{
+    Node *a = n->args;
+    IrType t = irt(a->type);
+    int x = gen_expr(a);
+    switch (n->op) {
+    case BI_BSWAP: {
+        IrType wt = t == IT_I16 ? IT_I32 : t;
+        int bytes = ir_type_size(t);
+        if (t == IT_I16)
+            x = emit_conv(IR_ZEXT, IT_I16, IT_I32, x);
+        int r = iconst(wt, 0);
+        for (int i = 0; i < bytes; i++) {
+            int b = op_imm(IR_SHR, wt, x, 8 * i);
+            b = op_imm(IR_AND, wt, b, 0xff);
+            b = op_imm(IR_SHL, wt, b, 8 * (bytes - 1 - i));
+            r = emit_val(IR_OR, wt, r, b);
+        }
+        return t == IT_I16 ? emit_conv(IR_TRUNC, IT_I32, IT_I16, r) : r;
+    }
+    case BI_CLZ: {
+        /* Smear the highest set bit down, then count: zero gives the width. */
+        int w = ir_type_size(t) * 8;
+        for (int s = 1; s < w; s *= 2) {
+            int y = op_imm(IR_SHR, t, x, s);
+            x = emit_val(IR_OR, t, x, y);
+        }
+        int p = popcount_val(x, t);
+        int c = iconst(IT_I32, w);
+        return emit_val(IR_SUB, IT_I32, c, p);
+    }
+    case BI_CTZ: {
+        /* The bits below the lowest set one; zero gives the width. */
+        int neg = emit_val(IR_NEG, t, x, 0);
+        int low = emit_val(IR_AND, t, x, neg);
+        low = op_imm(IR_SUB, t, low, 1);
+        return popcount_val(low, t);
+    }
+    case BI_POPCOUNT:
+        return popcount_val(x, t);
+    case BI_FFS: {
+        /* x ^ (x - 1) has the lowest set bit and those below it. */
+        int m = op_imm(IR_SUB, t, x, 1);
+        m = emit_val(IR_XOR, t, x, m);
+        int p = popcount_val(m, t);
+        int z = iconst(t, 0);
+        int nz = emit_cmp(IR_NE, t, x, z);
+        return emit_val(IR_MUL, IT_I32, p, nz);
+    }
+    case BI_FABS:
+        return emit_val(IR_FABS, t, x, 0);
+    case BI_ISNAN:
+        return emit_cmp(IR_FNE, t, x, x);
+    case BI_ISINF: {
+        int m = emit_val(IR_FABS, t, x, 0);
+        int inf = fconst(t, strtold("inf", NULL));
+        return emit_cmp(IR_FEQ, t, m, inf);
+    }
+    case BI_SIGNBIT: {
+        IrSlot *s = temp_slot_for(t);
+        store_temp(s, x, t);
+        int b = load_sign_byte(s, t);
+        return op_imm(IR_SHR, IT_I32, b, 7);
+    }
+    default: { /* BI_COPYSIGN: the bits of x with the sign bit of y */
+        int y = gen_expr(a->next);
+        IrSlot *sx = temp_slot_for(t), *sy = temp_slot_for(t);
+        store_temp(sx, x, t);
+        store_temp(sy, y, t);
+        int bx = load_sign_byte(sx, t);
+        bx = op_imm(IR_AND, IT_I32, bx, 0x7f);
+        int by = load_sign_byte(sy, t);
+        by = op_imm(IR_AND, IT_I32, by, 0x80);
+        bx = emit_val(IR_OR, IT_I32, bx, by);
+        bx = emit_conv(IR_TRUNC, IT_I32, IT_I8, bx);
+        int addr = slot_addr(sx);
+        addr = padd_const(addr, sign_byte(t));
+        emit_store(addr, bx, IT_I8, 1, 0);
+        int base = slot_addr(sx);
+        return emit_load(base, t, ir_type_size(t), 0);
+    }
+    }
+}
+
+/* i64 0 or 1 from a comparison of i64 values. */
+static int cmp64(IrOp op, int a, int b)
+{
+    int c = emit_cmp(op, IT_I64, a, b);
+    return emit_conv(IR_ZEXT, IT_I32, IT_I64, c);
+}
+
+/* c ? x : y without a branch, for c 0 or 1 (all i64). */
+static int select64(int c, int x, int y)
+{
+    int mask = emit_val(IR_NEG, IT_I64, c, 0);
+    int d = emit_val(IR_XOR, IT_I64, x, y);
+    d = emit_val(IR_AND, IT_I64, d, mask);
+    return emit_val(IR_XOR, IT_I64, y, d);
+}
+
+/* neg ? -x : x (all i64, neg 0 or 1). */
+static int negate_if(int x, int neg)
+{
+    int mask = emit_val(IR_NEG, IT_I64, neg, 0);
+    int y = emit_val(IR_XOR, IT_I64, x, mask);
+    return emit_val(IR_ADD, IT_I64, y, neg);
+}
+
+/* Operand v of integer type t as a sign (i64 0 or 1) and a magnitude (an
+ * unsigned i64, exact even for the most negative long). */
+static int sign_magnitude(int v, Type *t, int *neg)
+{
+    if (type_is_signed(t)) {
+        int x = conv(v, t, ty_llong);
+        int z = iconst(IT_I64, 0);
+        *neg = cmp64(IR_SLT, x, z);
+        return negate_if(x, *neg);
+    }
+    *neg = iconst(IT_I64, 0);
+    return conv(v, t, ty_ullong);
+}
+
+/* __builtin_{add,sub,mul}_overflow(a, b, p): computes a op b with infinite
+ * precision, stores it wrapped to the type of *p and returns whether it did
+ * not fit. The exact result is kept as a sign and a 64-bit magnitude plus a
+ * flag for a magnitude of 2^64 or more; no branch is needed. */
+static int gen_overflow(Node *n)
+{
+    Node *an = n->args, *bn = an->next, *rn = bn->next;
+    int av = gen_expr(an);
+    int bv = gen_expr(bn);
+    int p = gen_expr(rn);
+    int sa, sb;
+    int ma = sign_magnitude(av, an->type, &sa);
+    int mb = sign_magnitude(bv, bn->type, &sb);
+    int mag, sign, big;
+    if (n->op == BI_MUL_OVERFLOW) {
+        mag = emit_val(IR_MUL, IT_I64, ma, mb);
+        int z = iconst(IT_I64, 0);
+        int a_zero = cmp64(IR_EQ, ma, z);
+        int divisor = emit_val(IR_OR, IT_I64, ma, a_zero);
+        int q = emit_val(IR_UDIV, IT_I64, mag, divisor);
+        int wrapped = cmp64(IR_NE, q, mb);
+        int a_nonzero = op_imm(IR_XOR, IT_I64, a_zero, 1);
+        big = emit_val(IR_AND, IT_I64, wrapped, a_nonzero);
+        sign = emit_val(IR_XOR, IT_I64, sa, sb);
+    } else {
+        if (n->op == BI_SUB_OVERFLOW)
+            sb = op_imm(IR_XOR, IT_I64, sb, 1);
+        int same = cmp64(IR_EQ, sa, sb);
+        int sum = emit_val(IR_ADD, IT_I64, ma, mb);
+        int carry = cmp64(IR_ULT, sum, ma);
+        int ge = cmp64(IR_UGE, ma, mb);
+        int d1 = emit_val(IR_SUB, IT_I64, ma, mb);
+        int d2 = emit_val(IR_SUB, IT_I64, mb, ma);
+        int diff = select64(ge, d1, d2);
+        int dsign = select64(ge, sa, sb);
+        mag = select64(same, sum, diff);
+        sign = select64(same, sa, dsign);
+        big = emit_val(IR_AND, IT_I64, carry, same);
+    }
+    int z = iconst(IT_I64, 0);
+    int nonzero = cmp64(IR_NE, mag, z);
+    int neg = emit_val(IR_AND, IT_I64, sign, nonzero);
+    Type *rt = rn->type->base;
+    int w = (int)type_size(rt) * 8;
+    int ovf;
+    if (type_is_signed(rt)) {
+        int lim = iconst(IT_I64, (int64_t)(((uint64_t)1 << (w - 1)) - 1));
+        lim = emit_val(IR_ADD, IT_I64, lim, neg);
+        ovf = cmp64(IR_UGT, mag, lim);
+    } else {
+        int lim = iconst(IT_I64, w == 64 ? -1 : (int64_t)(((uint64_t)1 << w) - 1));
+        ovf = cmp64(IR_UGT, mag, lim);
+        ovf = emit_val(IR_OR, IT_I64, ovf, neg);
+    }
+    ovf = emit_val(IR_OR, IT_I64, ovf, big);
+    int res = negate_if(mag, neg);
+    res = conv(res, ty_ullong, rt);
+    emit_store(p, res, irt(rt), natural_align(rt), (rt->quals & Q_VOLATILE) != 0);
+    return conv(ovf, ty_ullong, ty_bool);
+}
+
+static int gen_builtin(Node *n)
+{
+    switch (n->op) {
+    case BI_TRAP:
+        emit(IR_UNREACHABLE, IT_VOID);
+        return 0;
+    case BI_ADD_OVERFLOW: case BI_SUB_OVERFLOW: case BI_MUL_OVERFLOW:
+        return gen_overflow(n);
+    default:
+        return gen_bits(n);
+    }
+}
+
 static int gen_expr(Node *n)
 {
     switch (n->kind) {
@@ -1269,6 +1509,8 @@ static int gen_expr(Node *n)
         return gen_stmt_expr(n);
     case ND_VA_START: case ND_VA_ARG: case ND_VA_END: case ND_VA_COPY:
         return gen_va(n);
+    case ND_BUILTIN:
+        return gen_builtin(n);
     default:
         internal_error("cannot lower expression node %d", (int)n->kind);
     }

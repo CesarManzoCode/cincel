@@ -115,6 +115,24 @@ int is_type_start(size_t k)
         return 1;
     case KW_EXTENSION:
         return is_type_start(k + 1);
+    case KW_ATTRIBUTE: {
+        /* __attribute__((...)) before the specifiers, as in the cast
+         * `(__attribute__((noinline)) int (*)(void))f`. */
+        size_t j = k + 1;
+        int depth = 0;
+        do {
+            if (peek(j)->kind == TK_EOF)
+                return 0;
+            if (at_punct_k(j, P_LPAREN))
+                depth++;
+            else if (at_punct_k(j, P_RPAREN))
+                depth--;
+            else if (depth == 0)
+                return 0;
+            j++;
+        } while (depth > 0);
+        return is_type_start(j);
+    }
     case KW_NONE:
         return is_typedef_name(peek(k), KW_NONE);
     default:

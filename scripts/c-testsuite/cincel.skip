@@ -1,0 +1,12 @@
+#! /bin/sh
+# Tests cincel can never pass, one per line, each for a limitation recorded
+# in LIMITATIONS.md and named on the same line after "# motivo:".
+# Run from the base directory of c-testsuite; prints ./tests/single-exec paths.
+
+echo ./tests/single-exec/00095.c # motivo: convierte sin cast un puntero a función en 'void *' (return &main), violación de restricción de C11 6.5.16.1 que cincel rechaza (LIMITATIONS.md, Lenguaje)
+echo ./tests/single-exec/00144.c # motivo: asigna 'const void *' a 'void *' (p = i ? 0 : (const void *) 0), pérdida de calificadores que C11 6.5.16.1 prohíbe y cincel rechaza (LIMITATIONS.md, Lenguaje)
+echo ./tests/single-exec/00170.c # motivo: usa 'enum efoo' antes de su definición, prohibido por C11 6.7.2.3p3 y rechazado por cincel (LIMITATIONS.md, Lenguaje)
+echo ./tests/single-exec/00209.c # motivo: declara 'enum E *e' sin definir nunca el enum, prohibido por C11 6.7.2.3p3 y rechazado por cincel (LIMITATIONS.md, Lenguaje)
+echo ./tests/single-exec/00210.c # motivo: inicializa 'void *' con la dirección de una función sin cast, violación de restricción de C11 6.5.16.1 que cincel rechaza (LIMITATIONS.md, Lenguaje)
+echo ./tests/single-exec/00213.c # motivo: '?:' con un operando int y otro void (una expresión-sentencia que termina en goto), prohibido por C11 6.5.15p3 y rechazado por cincel (LIMITATIONS.md, Lenguaje)
+echo ./tests/single-exec/00216.c # motivo: estructura sin miembros 'struct {}' e inicializador '{}' vacío, errores de sintaxis de C11 que cincel rechaza (LIMITATIONS.md, Lenguaje)
