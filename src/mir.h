@@ -19,21 +19,37 @@
 typedef enum MReg {
     R_RAX, R_RCX, R_RDX, R_RBX, R_RSP, R_RBP, R_RSI, R_RDI,
     R_R8, R_R9, R_R10, R_R11, R_R12, R_R13, R_R14, R_R15,
+    R_XMM0, R_XMM1, R_XMM2, R_XMM3, R_XMM4, R_XMM5, R_XMM6, R_XMM7,
+    R_XMM8, R_XMM9, R_XMM10, R_XMM11, R_XMM12, R_XMM13, R_XMM14, R_XMM15,
     R_NUM
 } MReg;
 
+#define R_NUM_GPR 16
+#define REG_IS_XMM(r) ((r) >= R_XMM0)
 #define REG_BIT(r) (1u << (r))
-/* Registers a call may change (System V AMD64, figure 3.4). */
+/* Registers a call may change (System V AMD64, figure 3.4): every vector
+ * register is caller-saved. */
 #define CALLER_SAVED                                                            \
     (REG_BIT(R_RAX) | REG_BIT(R_RCX) | REG_BIT(R_RDX) | REG_BIT(R_RSI) |      \
      REG_BIT(R_RDI) | REG_BIT(R_R8) | REG_BIT(R_R9) | REG_BIT(R_R10) |        \
-     REG_BIT(R_R11))
+     REG_BIT(R_R11) | 0xffff0000u)
+
+/* The register class of a virtual register. Values of f80 never live in a
+ * register: an x87 virtual register names a 16-byte home in memory, and
+ * the x87 instructions take it as a memory operand (the x87 stack is empty
+ * between instructions selected from different IR instructions, except for
+ * a result in %st(0) right after a call or right before a return). */
+typedef enum MVClass {
+    VC_GPR,
+    VC_XMM,
+    VC_X87
+} MVClass;
 
 typedef enum MOpKind {
     MO_NONE,
     MO_VREG, /* reg: virtual register */
     MO_PREG, /* reg: MReg */
-    MO_IMM,  /* imm */
+    MO_IMM,  /* imm; with sym, the link-time constant sym@tpoff plus imm */
     MO_MEM   /* see MBase */
 } MOpKind;
 
@@ -44,7 +60,9 @@ typedef enum MBase {
     MB_SPILL, /* the spill slot of virtual register `base` plus disp */
     MB_SYM,   /* sym+disp(%rip) */
     MB_GOT,   /* sym@GOTPCREL(%rip) */
-    MB_LABEL  /* local label sym(%rip) */
+    MB_LABEL, /* local label sym+disp(%rip) */
+    MB_FS,    /* %fs:disp, the thread pointer block */
+    MB_GOTTPOFF /* sym@GOTTPOFF(%rip): the TLS offset of sym, from the GOT */
 } MBase;
 
 typedef struct MOperand {
@@ -68,6 +86,23 @@ typedef enum MOp {
     M_ADD, M_SUB, M_IMUL, M_AND, M_OR, M_XOR,
     M_SHL, M_SAR, M_SHR, /* ops[0] is an immediate or %cl */
     M_CMP, M_TEST,
+    /* SSE scalar, size 4 (float) or 8 (double); the destination is a
+     * vector register unless said otherwise */
+    M_FMOV,   /* movss / movsd: register or memory on either side */
+    M_ADDSF, M_SUBSF, M_MULSF, M_DIVSF,
+    M_XORPF, M_ANDPF, /* xorps / andps: both operands vector registers */
+    M_UCOMI,  /* flags of ops[1] compared with ops[0] (unordered: ZF PF CF set) */
+    M_CVTSI2F,/* integer of ssize (4 or 8) to floating of size */
+    M_CVTTF2SI,/* floating of ssize to integer of size, toward zero; the
+                * destination is a general register */
+    M_CVTF2F, /* floating of ssize to floating of size */
+    /* x87 with one memory operand in ops[0] */
+    M_FLD,    /* push; size 4, 8 or 16 (flds, fldl, fldt) */
+    M_FSTP,   /* store and pop; size 4, 8 or 16 */
+    M_FILD,   /* push an integer of size 2, 4 or 8 */
+    M_FISTP,  /* store as an integer of size 2, 4 or 8 by the rounding mode, pop */
+    M_FADDM, M_FSUBM, /* %st(0) op= the float (size 4) or double (size 8) in memory */
+    M_FNSTCW, M_FLDCW, /* control word (2 bytes) */
     /* one operand in ops[0] */
     M_NEG, M_NOT,
     M_IDIV, M_DIV, /* %rdx:%rax by ops[0] */
@@ -77,6 +112,11 @@ typedef enum MOp {
     /* no operands */
     M_CEXT,   /* cltd or cqto by size: sign of %rax into %rdx */
     M_REP_MOVSB, M_REP_STOSB,
+    /* x87 stack: %st(1) op %st(0) into %st(1), then pop */
+    M_FADDP, M_FSUBP, M_FMULP, M_FDIVP,
+    M_FCHS, M_FABS, M_FLDZ,
+    M_FUCOMIP, /* flags of %st(0) compared with %st(1), pop */
+    M_FPOP,    /* fstp %st(0) */
     M_CALL,   /* sym; through the PLT unless call_local */
     M_JMP,    /* target */
     M_JCC,    /* cc, target */
@@ -85,8 +125,10 @@ typedef enum MOp {
     M_NUM_OPS
 } MOp;
 
+/* The parity conditions follow the unordered result of a floating
+ * comparison. */
 typedef enum MCond {
-    CC_E, CC_NE, CC_L, CC_LE, CC_G, CC_GE, CC_B, CC_BE, CC_A, CC_AE
+    CC_E, CC_NE, CC_L, CC_LE, CC_G, CC_GE, CC_B, CC_BE, CC_A, CC_AE, CC_P, CC_NP
 } MCond;
 
 typedef struct MBlock MBlock;
@@ -126,6 +168,14 @@ struct MJumpTable {
     int64_t n;
 };
 
+/* A constant of .rodata that the code reads (floating constants, masks). */
+typedef struct MConst {
+    const char *label;
+    unsigned char bytes[16];
+    int size;
+    int align;
+} MConst;
+
 typedef struct MFunc {
     IrFunc *ir;
     const char *name;
@@ -133,6 +183,7 @@ typedef struct MFunc {
     MBlock *blocks, *blocks_tail;
     int nblocks;
     int *vreg_size;   /* bytes per virtual register; 0: unused */
+    unsigned char *vreg_cls; /* MVClass per virtual register */
     int nvregs;
     int vreg_cap;
     MFrameObj *frame; /* IR slots first, by slot id */
@@ -143,36 +194,60 @@ typedef struct MFunc {
     unsigned saved_regs;  /* callee-saved registers the body uses */
     int64_t saved_off[R_NUM]; /* where the prologue saves them, from %rbp */
     Vec(MJumpTable *) tables;
+    Vec(MConst *) consts;
 } MFunc;
 
 /* ---- abi.c: System V AMD64 parameter passing ---- */
 
+/* Classes of the ABI (3.2.3). AC_NONE is NO_CLASS; SSEUP and the complex
+ * classes do not occur (no vector or complex types). AC_REGS is not a
+ * class of the ABI: abi_classify returns it for a value that goes in
+ * registers eightbyte by eightbyte. */
 typedef enum AbiClass {
-    AC_NONE,     /* void */
+    AC_NONE,
     AC_INTEGER,
     AC_SSE,
     AC_X87,
-    AC_MEMORY
+    AC_X87UP,
+    AC_MEMORY,
+    AC_REGS
 } AbiClass;
 
-/* Where one argument or parameter goes. */
+/* One eightbyte of a value that travels in a register. */
+typedef struct AbiPart {
+    AbiClass cls;     /* AC_INTEGER or AC_SSE */
+    int reg;          /* MReg */
+    int offset;       /* byte offset in the value: 0 or 8 */
+    int size;         /* bytes of the value it holds, 1 to 8 */
+} AbiPart;
+
+/* Where one argument, parameter or result goes. */
 typedef struct AbiLoc {
-    AbiClass cls;
-    int reg;          /* AC_INTEGER in a register: its MReg; -1 on the stack */
-    int64_t stack_off;/* on the stack: offset from the first stack argument */
+    AbiClass cls;     /* what abi_classify said */
+    int nparts;       /* > 0: in registers */
+    AbiPart parts[2];
+    int on_stack;     /* argument: in memory at stack_off from the first stack argument */
+    int64_t stack_off;
+    int64_t size;     /* bytes of the value */
+    int align;
 } AbiLoc;
 
 typedef struct AbiCall {
     AbiLoc *args;     /* one per argument */
     int64_t stack_bytes; /* size of the stack arguments, a multiple of 8 */
+    int nint;         /* general registers used, the hidden result pointer included */
     int nsse;         /* vector registers used, for %al of variadic calls */
-    AbiLoc ret;
+    AbiLoc ret;       /* AC_NONE, AC_REGS (parts), AC_X87 (%st(0)) or
+                       * AC_MEMORY (hidden pointer in %rdi, returned in %rax) */
 } AbiCall;
 
 /* The six integer argument registers, in order. */
 extern const MReg abi_int_arg_regs[6];
-/* Classification of a scalar or aggregate C type (ABI 3.2.3). */
-AbiClass abi_classify(Type *t);
+/* Classification of a C type (ABI 3.2.3): AC_NONE (void, or a record with
+ * nothing to pass), AC_REGS with the class of each of the *neb eightbytes
+ * in eb (AC_INTEGER, AC_SSE or AC_NONE for one that holds only padding),
+ * AC_X87 (long double, or a record that is exactly one), or AC_MEMORY. */
+AbiClass abi_classify(Type *t, AbiClass eb[2], int *neb);
 /* Places the arguments of a call or the parameters of a function. */
 void abi_place_call(IrCall *c, IrType ret, AbiCall *out);
 void abi_place_params(IrFunc *f, AbiCall *out);

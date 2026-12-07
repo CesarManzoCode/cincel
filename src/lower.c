@@ -1755,52 +1755,9 @@ static void put_int(unsigned char *p, int64_t size, int64_t v)
         p[i] = (unsigned char)((uint64_t)v >> (8 * i));
 }
 
-/* The x87 80-bit encoding of `x`, computed with exact scaling by powers of
- * two so that it does not depend on how the host stores long double. */
-static void put_x87(unsigned char *p, long double x)
-{
-    uint64_t mant = 0;
-    int exp = 0;
-    int sign = x < 0 || (x == 0 && 1 / x < 0);
-    if (x != x) {
-        exp = 0x7fff;
-        mant = (uint64_t)3 << 62; /* quiet NaN */
-        sign = 0;
-    } else if (x != 0 && x * 0.5L == x) {
-        exp = 0x7fff;
-        mant = (uint64_t)1 << 63; /* infinity */
-    } else if (x != 0) {
-        long double m = sign ? -x : x;
-        int e = 0;
-        while (m >= 2) {
-            m *= 0.5L;
-            e++;
-        }
-        while (m < 1 && e > -16382) {
-            m *= 2;
-            e--;
-        }
-        /* m is in [1, 2), or below 1 for a denormal (e == -16382) */
-        for (int i = 0; i < 63; i++)
-            m *= 2;
-        mant = (uint64_t)m;
-        exp = m >= 0x1p63L ? e + 16383 : 0;
-    }
-    put_int(p, 8, (int64_t)mant);
-    put_int(p + 8, 2, (int64_t)(exp | (sign ? 0x8000 : 0)));
-}
-
 static void put_float(unsigned char *p, Type *t, long double x)
 {
-    if (t->kind == TY_FLOAT) {
-        float v = (float)x;
-        memcpy(p, &v, 4);
-    } else if (t->kind == TY_DOUBLE) {
-        double v = (double)x;
-        memcpy(p, &v, 8);
-    } else {
-        put_x87(p, x);
-    }
+    ir_encode_float(p, irt(t), x);
 }
 
 typedef Vec(IrReloc) RelocVec;

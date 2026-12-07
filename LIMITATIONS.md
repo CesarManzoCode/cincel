@@ -36,6 +36,8 @@ Fuente única de lo que cincel no hace o no demuestra. Ningún otro archivo repi
 - Ensambla y enlaza con GNU `as` y `ld` del sistema: no tiene ensamblador ni enlazador propios.
 - No enlaza estáticamente (`-static` se rechaza): la `libc.a` de glibc necesita `libgcc`, que cincel no usa.
 - No emite información de depuración (`-g` se acepta y se ignora).
+- `_Thread_local` usa el modelo *local-exec* para los objetos definidos en la propia unidad, como fija el contrato: un objeto así no puede ir en una biblioteca compartida (`-shared`), porque `ld` rechaza la reubicación `@TPOFF` fuera de un ejecutable. Los objetos de otra unidad usan *initial-exec*, que en una biblioteca cargada con `dlopen` después del arranque puede fallar si no queda espacio de TLS estático.
+- La conversión de `unsigned long` a `float`, `double` o `long double` pasa por el x87 y supone la precisión extendida con que Linux arranca los procesos: un programa que baje el control de precisión del x87 obtiene ahí un doble redondeo. La aritmética de `long double` también depende de ese control, igual que con gcc.
 
 ## Optimización
 

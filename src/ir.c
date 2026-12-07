@@ -44,7 +44,7 @@ static const char *const op_names[IR_NUM_OPS] = {
     [IR_OR] = "or", [IR_XOR] = "xor", [IR_SHL] = "shl", [IR_SAR] = "sar", [IR_SHR] = "shr",
     [IR_NEG] = "neg", [IR_NOT] = "not", [IR_PADD] = "padd",
     [IR_FADD] = "fadd", [IR_FSUB] = "fsub", [IR_FMUL] = "fmul", [IR_FDIV] = "fdiv",
-    [IR_FNEG] = "fneg",
+    [IR_FNEG] = "fneg", [IR_FABS] = "fabs",
     [IR_EQ] = "eq", [IR_NE] = "ne", [IR_SLT] = "slt", [IR_SLE] = "sle", [IR_SGT] = "sgt",
     [IR_SGE] = "sge", [IR_ULT] = "ult", [IR_ULE] = "ule", [IR_UGT] = "ugt", [IR_UGE] = "uge",
     [IR_FEQ] = "feq", [IR_FNE] = "fne", [IR_FLT] = "flt", [IR_FLE] = "fle", [IR_FGT] = "fgt",
@@ -104,6 +104,55 @@ int64_t ir_wrap(IrType t, int64_t v)
     case IT_I32: return (int32_t)(uint32_t)v;
     default: return v;
     }
+}
+
+static void put_bytes(unsigned char *p, int n, uint64_t v)
+{
+    for (int i = 0; i < n; i++)
+        p[i] = (unsigned char)(v >> (8 * i));
+}
+
+void ir_encode_float(unsigned char *p, IrType t, long double x)
+{
+    if (t == IT_F32) {
+        float v = (float)x;
+        memcpy(p, &v, 4);
+        return;
+    }
+    if (t == IT_F64) {
+        double v = (double)x;
+        memcpy(p, &v, 8);
+        return;
+    }
+    uint64_t mant = 0;
+    int exp = 0;
+    int sign = x < 0 || (x == 0 && 1 / x < 0);
+    if (x != x) {
+        exp = 0x7fff;
+        mant = (uint64_t)3 << 62; /* quiet NaN */
+        sign = 0;
+    } else if (x != 0 && x * 0.5L == x) {
+        exp = 0x7fff;
+        mant = (uint64_t)1 << 63; /* infinity */
+    } else if (x != 0) {
+        long double m = sign ? -x : x;
+        int e = 0;
+        while (m >= 2) {
+            m *= 0.5L;
+            e++;
+        }
+        while (m < 1 && e > -16382) {
+            m *= 2;
+            e--;
+        }
+        /* m is in [1, 2), or below 1 for a denormal (e == -16382) */
+        for (int i = 0; i < 63; i++)
+            m *= 2;
+        mant = (uint64_t)m;
+        exp = m >= 0x1p63L ? e + 16383 : 0;
+    }
+    put_bytes(p, 8, mant);
+    put_bytes(p + 8, 2, (uint64_t)(exp | (sign ? 0x8000 : 0)));
 }
 
 /* ---- construction ---- */
@@ -707,7 +756,7 @@ static void verify_inst(Verifier *v, IrInst *i)
         want(v, i, i->a, i->type);
         want_dst(v, i, i->type);
         break;
-    case IR_FNEG:
+    case IR_FNEG: case IR_FABS:
         if (!ir_type_is_float(i->type))
             vfail(v, i, "floating operation on a non-floating type");
         want(v, i, i->a, i->type);

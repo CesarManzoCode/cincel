@@ -25,7 +25,8 @@ static const char *const reg_names[4][R_NUM] = {
      "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"},
 };
 
-static const char *const cond_names[] = {"e", "ne", "l", "le", "g", "ge", "b", "be", "a", "ae"};
+static const char *const cond_names[] = {"e", "ne", "l", "le", "g", "ge", "b", "be", "a", "ae",
+                                         "p", "np"};
 
 static int size_index(int size)
 {
@@ -43,10 +44,34 @@ static char suffix(int size)
     return "bwlq"[size_index(size)];
 }
 
+/* ss / sd of the scalar SSE instructions. */
+static char fp_suffix(int size)
+{
+    if (size != 4 && size != 8)
+        internal_error("SSE operand of %d bytes", size);
+    return size == 4 ? 's' : 'd';
+}
+
+/* s / l / t of the x87 memory forms: float, double, 80-bit extended. */
+static char x87_suffix(int size)
+{
+    switch (size) {
+    case 4: return 's';
+    case 8: return 'l';
+    case 16: return 't';
+    }
+    internal_error("x87 operand of %d bytes", size);
+}
+
 static const char *reg_name(int r, int size)
 {
+    static const char *const xmm_names[16] = {
+        "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+        "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15"};
     if (r < 0 || r >= R_NUM)
         internal_error("bad physical register %d", r);
+    if (REG_IS_XMM(r))
+        return xmm_names[r - R_XMM0];
     return reg_names[size_index(size)][r];
 }
 
@@ -152,6 +177,12 @@ static void print_operand(Emitter *e, MFunc *mf, MOperand *o, int size)
         fprintf(out, "%%%s", reg_name(o->reg, size));
         return;
     case MO_IMM:
+        if (o->sym) {
+            fprintf(out, "$%s@tpoff", o->sym);
+            if (o->imm)
+                fprintf(out, "%+lld", (long long)o->imm);
+            return;
+        }
         fprintf(out, "$%lld", (long long)o->imm);
         return;
     case MO_MEM:
@@ -180,7 +211,16 @@ static void print_operand(Emitter *e, MFunc *mf, MOperand *o, int size)
             fprintf(out, "%s@GOTPCREL(%%rip)", o->sym);
             return;
         case MB_LABEL:
-            fprintf(out, "%s(%%rip)", o->sym);
+            fprintf(out, "%s", o->sym);
+            if (o->disp)
+                fprintf(out, "%+lld", (long long)o->disp);
+            fprintf(out, "(%%rip)");
+            return;
+        case MB_FS:
+            fprintf(out, "%%fs:%lld", (long long)o->disp);
+            return;
+        case MB_GOTTPOFF:
+            fprintf(out, "%s@gottpoff(%%rip)", o->sym);
             return;
         case MB_VREG:
             break;
@@ -260,6 +300,79 @@ static void emit_inst(Emitter *e, MFunc *mf, MBlock *b, MInst *i)
         print_two(e, mf, mn, i, 1, i->size);
         return;
     }
+    case M_FMOV: case M_ADDSF: case M_SUBSF: case M_MULSF: case M_DIVSF: case M_UCOMI: {
+        static const char *const names[] = {
+            [M_FMOV] = "mov", [M_ADDSF] = "add", [M_SUBSF] = "sub", [M_MULSF] = "mul",
+            [M_DIVSF] = "div", [M_UCOMI] = "ucomi"};
+        snprintf(mn, sizeof mn, "%ss%c", names[i->op], fp_suffix(i->size));
+        print_two(e, mf, mn, i, i->size, i->size);
+        return;
+    }
+    case M_XORPF: case M_ANDPF:
+        print_two(e, mf, i->op == M_XORPF ? "xorps" : "andps", i, i->size, i->size);
+        return;
+    case M_CVTSI2F:
+        snprintf(mn, sizeof mn, "cvtsi2s%c%c", fp_suffix(i->size), suffix(i->ssize));
+        print_two(e, mf, mn, i, i->ssize, i->size);
+        return;
+    case M_CVTTF2SI:
+        snprintf(mn, sizeof mn, "cvtts%c2si", fp_suffix(i->ssize));
+        print_two(e, mf, mn, i, i->ssize, i->size);
+        return;
+    case M_CVTF2F:
+        print_two(e, mf, i->ssize == 4 ? "cvtss2sd" : "cvtsd2ss", i, i->ssize, i->size);
+        return;
+    case M_FLD: case M_FSTP: {
+        snprintf(mn, sizeof mn, "%s%c", i->op == M_FLD ? "fld" : "fstp", x87_suffix(i->size));
+        print_one(e, mf, mn, &i->ops[0], 8);
+        return;
+    }
+    case M_FILD: case M_FISTP: {
+        const char *sfx = i->size == 2 ? "s" : i->size == 4 ? "l" : "ll";
+        snprintf(mn, sizeof mn, "%s%s", i->op == M_FILD ? "fild" : "fistp", sfx);
+        print_one(e, mf, mn, &i->ops[0], 8);
+        return;
+    }
+    case M_FADDM: case M_FSUBM:
+        snprintf(mn, sizeof mn, "%s%c", i->op == M_FADDM ? "fadd" : "fsub", x87_suffix(i->size));
+        print_one(e, mf, mn, &i->ops[0], 8);
+        return;
+    case M_FNSTCW: case M_FLDCW:
+        print_one(e, mf, i->op == M_FNSTCW ? "fnstcw" : "fldcw", &i->ops[0], 8);
+        return;
+    /* The AT&T mnemonics of GNU as for the popping forms with %st(1) as
+     * destination swap the r: "fsubrp" and "fdivrp" encode the Intel FSUBP
+     * and FDIVP, %st(1) = %st(1) - %st(0) and %st(1) / %st(0), as gcc
+     * emits them for a - b and a / b (hypothesis from the binutils
+     * documentation of the AT&T syntax; tests/c/fp_long_double.c checks
+     * the operand order). */
+    case M_FADDP:
+        fprintf(out, "\tfaddp\t%%st, %%st(1)\n");
+        return;
+    case M_FSUBP:
+        fprintf(out, "\tfsubrp\t%%st, %%st(1)\n");
+        return;
+    case M_FMULP:
+        fprintf(out, "\tfmulp\t%%st, %%st(1)\n");
+        return;
+    case M_FDIVP:
+        fprintf(out, "\tfdivrp\t%%st, %%st(1)\n");
+        return;
+    case M_FCHS:
+        fprintf(out, "\tfchs\n");
+        return;
+    case M_FABS:
+        fprintf(out, "\tfabs\n");
+        return;
+    case M_FLDZ:
+        fprintf(out, "\tfldz\n");
+        return;
+    case M_FUCOMIP:
+        fprintf(out, "\tfucomip\t%%st(1), %%st\n");
+        return;
+    case M_FPOP:
+        fprintf(out, "\tfstp\t%%st(0)\n");
+        return;
     case M_NEG: case M_NOT: case M_IDIV: case M_DIV: {
         const char *name = i->op == M_NEG ? "neg" : i->op == M_NOT ? "not"
                          : i->op == M_IDIV ? "idiv" : "div";
@@ -305,7 +418,7 @@ static void emit_inst(Emitter *e, MFunc *mf, MBlock *b, MInst *i)
         if (n && n == b->last && n->op == M_JMP && target == b->next && n->target != b->next) {
             /* jcc next; jmp other  ->  jncc other */
             static const MCond inverse[] = {CC_NE, CC_E, CC_GE, CC_G, CC_LE, CC_L,
-                                            CC_AE, CC_A, CC_BE, CC_B};
+                                            CC_AE, CC_A, CC_BE, CC_B, CC_NP, CC_P};
             cc = inverse[cc];
             target = n->target;
             fprintf(out, "\tj%s\t", cond_names[cc]);
@@ -384,6 +497,18 @@ void emit_func(Emitter *e, MFunc *mf)
             }
         }
     }
+    if (mf->consts.len) {
+        fprintf(out, "\t.section\t.rodata\n");
+        for (size_t k = 0; k < mf->consts.len; k++) {
+            MConst *c = mf->consts.data[k];
+            fprintf(out, "\t.align\t%d\n%s:\n\t.byte\t", c->align, c->label);
+            for (int j = 0; j < c->size; j++)
+                fprintf(out, "%s%u", j ? "," : "", c->bytes[j]);
+            fputc('\n', out);
+        }
+    }
+    vec_free(&mf->tables);
+    vec_free(&mf->consts);
     Attr *ctor = attr_named(attrs, "constructor");
     if (ctor)
         emit_init_array(e, g, ctor, ".init_array");

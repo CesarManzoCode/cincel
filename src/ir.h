@@ -44,6 +44,7 @@ typedef enum IrOp {
     IR_PADD,       /* dst:ptr = a:ptr + b:i64 (bytes) */
     /* floating arithmetic */
     IR_FADD, IR_FSUB, IR_FMUL, IR_FDIV, IR_FNEG,
+    IR_FABS,       /* dst = |a| (clears the sign; NaN keeps its payload) */
     /* comparisons: operands of `type`, result i32 0 or 1. Integer and
      * pointer operands; the F forms compare floating values, ordered except
      * IR_FNE, which is true for unordered operands. */
@@ -239,6 +240,11 @@ const char *ir_op_name(IrOp op);
 int ir_is_terminator(IrOp op);
 /* `v` truncated to the width of integer type `t` and sign-extended back. */
 int64_t ir_wrap(IrType t, int64_t v);
+/* The bytes of `x` as floating type `t` (f32 and f64 in IEEE 754 binary32
+ * and binary64, f80 in the x87 extended format, 10 bytes): f80 is computed
+ * by exact scaling so that it does not depend on how the host stores long
+ * double. A NaN of f80 becomes the canonical quiet NaN. */
+void ir_encode_float(unsigned char *p, IrType t, long double x);
 
 IrFunc *ir_new_func(IrGlobal *sym, Obj *obj);
 int ir_new_vreg(IrFunc *f, IrType t);
