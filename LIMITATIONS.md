@@ -9,6 +9,14 @@ Fuente única de lo que cincel no hace o no demuestra. Ningún otro archivo repi
 - No define `__GNUC__`: los programas que esconden código detrás de esa macro toman su camino portable.
 - `__DATE__` y `__TIME__` valen la época 0 salvo que se defina `SOURCE_DATE_EPOCH`.
 
+## Preprocesador
+
+- No implementa `__VA_OPT__`, `#assert`, `#unassert` ni los operadores `__has_attribute`, `__has_builtin`, `__has_c_attribute` y `__has_extension`; como no están definidos, las cabeceras que preguntan por ellos con `defined` toman su camino alternativo.
+- `-E` no conserva comentarios ni sangría; no existen `-C`, `-CC`, `-P`, `-dM`, `-dD` ni `-MG`.
+- Un identificador escrito con nombres de carácter universal (`é`) sale en UTF-8 en `-E` y en el operador `#`.
+- La redefinición incompatible de una macro, los tokens sobrantes tras `#else`, `#endif`, `#undef` o `#include`, y una macro de objeto sin espacio tras su nombre son errores, porque C11 los prohíbe; gcc solo avisa, así que código de terceros que dependa de ese aviso no compila.
+- `#ident` y `#sccs` se aceptan y se descartan; en archivos `.S`, las líneas `# texto` que no son directivas se descartan como comentarios.
+
 ## Plataforma y cadena
 
 - Solo x86-64 Linux con glibc y la ABI System V. No hay otras arquitecturas, sistemas ni libc.

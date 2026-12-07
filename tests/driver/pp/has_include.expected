@@ -1,0 +1,2 @@
+has_stdio has_once no_missing defined_has_include defined_both has_macro_form
+has_quoted_macro_form has_embedded

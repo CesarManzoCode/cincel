@@ -234,4 +234,102 @@ typedef struct CompileJob {
  * reports a diagnostic and returns nonzero (or exits through fatal). */
 int compile_c(const Options *opt, const CompileJob *job);
 
+/* ---- lex.c: translation phases 1 to 3 (C11 5.1.1.2) ---- */
+
+typedef enum TokenKind {
+    TK_IDENT,
+    TK_NUMBER, /* pp-number */
+    TK_CHAR,   /* character constant, with its prefix */
+    TK_STRING, /* string literal, with its prefix */
+    TK_PUNCT,
+    TK_OTHER,       /* any other single character (or UTF-8 sequence) */
+    TK_HEADER_NAME, /* <...> or "..." after #include or __has_include */
+    TK_NEWLINE,
+    TK_PRAGMA,      /* a #pragma or _Pragma passed on; text is its body */
+    TK_PLACEMARKER, /* C11 6.10.3.3; never leaves the preprocessor */
+    TK_EOF
+} TokenKind;
+
+/* Punctuators of C11 6.4.6; digraphs map to the token they stand for. */
+typedef enum Punct {
+    P_NONE,
+    P_LBRACKET, P_RBRACKET, P_LPAREN, P_RPAREN, P_LBRACE, P_RBRACE,
+    P_DOT, P_ARROW, P_INC, P_DEC, P_AMP, P_STAR, P_PLUS, P_MINUS, P_TILDE, P_NOT,
+    P_SLASH, P_PERCENT, P_SHL, P_SHR, P_LT, P_GT, P_LE, P_GE, P_EQ, P_NE,
+    P_XOR, P_OR, P_ANDAND, P_OROR, P_QUESTION, P_COLON, P_SEMI, P_ELLIPSIS,
+    P_ASSIGN, P_MUL_ASSIGN, P_DIV_ASSIGN, P_MOD_ASSIGN, P_ADD_ASSIGN, P_SUB_ASSIGN,
+    P_SHL_ASSIGN, P_SHR_ASSIGN, P_AND_ASSIGN, P_XOR_ASSIGN, P_OR_ASSIGN,
+    P_COMMA, P_HASH, P_HASHHASH
+} Punct;
+
+enum {
+    TF_SPACE = 1,    /* white space (or a comment) before the token */
+    TF_BOL = 2,      /* first token of a source line (only from the lexer) */
+    TF_NOEXPAND = 4, /* painted blue: never macro-expanded again */
+    TF_DIGRAPH = 8,  /* spelled as a digraph */
+    TF_PARAM = 16    /* macro parameter in a replacement list; punct holds its index */
+};
+
+typedef struct Hideset Hideset;
+
+typedef struct Token {
+    TokenKind kind;
+    int punct;    /* Punct for TK_PUNCT */
+    unsigned flags;
+    int line;     /* presumed line (after #line), 1-based */
+    int col;      /* physical column in bytes, 1-based */
+    const char *file; /* presumed file name, interned */
+    const char *text; /* spelling, interned and NUL-terminated */
+    size_t len;
+    const Hideset *hideset; /* macros this token came from (pp.c) */
+} Token;
+
+enum {
+    LEX_TRIGRAPHS = 1,    /* -std=c89/c99/c11/c17, not gnu* */
+    LEX_UTF_PREFIXES = 2, /* u, U and u8 literal prefixes (C11) */
+    LEX_ASM = 4           /* assembler-with-cpp: no '$' in names, lone quotes allowed */
+};
+
+typedef struct Lexer Lexer;
+
+/* Copies `text` and applies phases 1 and 2; `file` names it in diagnostics. */
+Lexer *lex_open(const char *file, const char *text, size_t len, unsigned flags);
+void lex_close(Lexer *lx);
+/* Next preprocessing token; TK_NEWLINE at each end of line, then TK_EOF. */
+Token *lex_next(Lexer *lx);
+/* A header name if the rest of the line starts with one, else NULL. */
+Token *lex_header_name(Lexer *lx);
+/* Rest of the current line without comments, trimmed; consumes the new-line. */
+const char *lex_rest_of_line(Lexer *lx);
+/* Skips to the start of the next line (comments may span lines). */
+void lex_skip_line(Lexer *lx);
+/* In skipped groups lone quotes and bad characters are not errors. */
+void lex_set_skipping(Lexer *lx, int on);
+/* #line: the next line is `next_line` of `file` (NULL keeps the name). */
+void lex_set_presumed(Lexer *lx, const char *file, int next_line);
+/* Presumed line and file at the current position. */
+int lex_line(Lexer *lx);
+const char *lex_file(const Lexer *lx);
+/* Lexes `text` as exactly one token (for ##); returns 0 if it is not one. */
+int lex_single(const char *text, size_t len, unsigned flags, Token **out);
+/* Length of the longest punctuator at `s` (0 if none) and its Punct. */
+size_t lex_punct(const char *s, int *punct);
+/* Rejects unknown escapes, out-of-range escapes and empty constants. */
+void lex_check_literal(const Token *t);
+/* Value of a character constant as #if sees it (C11 6.10.1p4). */
+int64_t lex_char_value(const Token *t, int *is_unsigned);
+
+/* ---- pp.c: translation phase 4 (C11 6.10) ---- */
+
+/* Starts preprocessing `input` ("-" is standard input). With `out`, the
+ * -E text is written there as tokens are read. */
+void pp_begin(const Options *opt, const char *input, int asm_mode, FILE *out);
+/* Next token after macro expansion, checked for translation phase 7
+ * (stray characters, bad escapes); TK_EOF at the end. */
+Token *pp_next(void);
+/* Reads every token: prints them when pp_begin got `out`, else discards them. */
+void pp_run(void);
+/* Writes the make rule of -M/-MD to job->dep_file (NULL: standard output). */
+void pp_write_deps(const CompileJob *job);
+
 #endif
