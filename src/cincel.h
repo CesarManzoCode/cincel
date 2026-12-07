@@ -210,6 +210,7 @@ typedef struct Options {
     LangStd std;
     int opt_level; /* 0 for -O0; any other level enables the pipeline */
     int permissive;
+    int dump_ir; /* -fdump-ir: with -S, write the IR text instead of assembly */
     int pthread;
     int verbose;
     int nostdinc;
@@ -539,7 +540,9 @@ typedef enum NodeKind {
     ND_VA_START, ND_VA_ARG, ND_VA_END, ND_VA_COPY,
     /* statements */
     ND_BLOCK,    /* body: list of items */
-    ND_DECL,     /* declaration of var, with its initializer */
+    ND_DECL,     /* declaration of var, with its initializer; var may also be
+                  * a typedef of variably modified type, whose sizes are
+                  * evaluated here (C11 6.7.8p3) */
     ND_EXPR_STMT,
     ND_NULL_STMT,
     ND_IF, ND_WHILE, ND_DO, ND_FOR, ND_SWITCH,
@@ -657,6 +660,10 @@ struct Obj {
     Node *body;
     Obj *locals_head; /* every local object of the function, in order */
     Obj *next_local;
+    /* lower.c: the IrSlot of an automatic object while its function is
+     * lowered, or the IrGlobal of an object or function with static
+     * storage. */
+    void *ir;
 };
 
 typedef Vec(Obj *) ObjVec;

@@ -1624,7 +1624,15 @@ static void parse_init_declarators(DeclSpec *ds, Node ***tail, int for_init)
                                  "declaration", d.name);
             if (at_punct(P_ASSIGN))
                 error_tok(peek(0), "typedef '%s' is initialized", d.name);
-            declare_typedef(ds, &d, t);
+            Obj *td = declare_typedef(ds, &d, t);
+            if (tail && type_is_vm(t)) {
+                /* The array sizes of a variably modified typedef are
+                 * evaluated where it appears (C11 6.7.8p3). */
+                Node *n = new_node(ND_DECL, d.tok);
+                n->var = td;
+                **tail = n;
+                *tail = &n->next;
+            }
         } else if (t->kind == TY_FUNC) {
             if (for_init)
                 error_tok(d.tok, "declaration of non-variable '%s' in 'for' loop initial "

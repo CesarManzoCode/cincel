@@ -16,6 +16,11 @@ Fuente única de lo que cincel no hace o no demuestra. Ningún otro archivo repi
 - De los atributos solo actúan `aligned`, `packed`, `noreturn`, `weak`, `alias`, `section`, `visibility`, `constructor`, `destructor`, `used` y `unused`; los demás se analizan y se ignoran, entre ellos `mode` y `vector_size`, que en gcc cambian el tipo declarado.
 - Las etiquetas `__asm__("nombre")` en variables locales automáticas se rechazan: en gcc declaran variables de registro, que pertenecen al ensamblador en línea.
 - El analizador descarta los `#pragma` (incluidos `#pragma STDC ...`).
+- Un campo de bits de una estructura empaquetada que ocupa más de 8 bytes (un `long long` de más de 56 bits que no empieza en el borde de un byte) se rechaza con un error.
+- El tamaño de un arreglo de longitud variable escrito en un nombre de tipo de un *cast* o de `sizeof` (por ejemplo `(int (*)[n])p`) se evalúa cada vez que se usa el tipo, no una sola vez donde aparece el nombre de tipo; si `n` cambia entre el *cast* y la aritmética de punteros, el resultado difiere del que pide C11 6.7.6.2p2. Los tamaños de declaraciones, `typedef` y parámetros sí se evalúan una vez en su declarador.
+- Las llamadas a una función llamada `alloca` o `__builtin_alloca` con un argumento se compilan como reserva de pila en el marco, aunque el programa defina su propia función con ese nombre.
+- Una etiqueta `case` o `default` dentro de una expresión-sentencia `({ ... })` del cuerpo de un `switch` no se admite (error interno).
+- En datos estáticos, un NaN de `long double` se escribe como el NaN silencioso canónico: se pierden su signo y su carga útil.
 
 ## Preprocesador
 

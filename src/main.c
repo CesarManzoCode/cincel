@@ -288,6 +288,8 @@ static void parse_args(int argc, char **argv)
             opt.std = STD_C89;
         } else if (strcmp(a, "-fpermissive") == 0) {
             opt.permissive = 1;
+        } else if (strcmp(a, "-fdump-ir") == 0) {
+            opt.dump_ir = 1;
         } else if (strcmp(a, "-w") == 0) {
             diag_no_warnings = 1;
         } else if (strcmp(a, "-pipe") == 0 || strcmp(a, "-pedantic") == 0 ||

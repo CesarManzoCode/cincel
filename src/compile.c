@@ -1,8 +1,20 @@
 /* Entry point of the compiler phases called by the driver. */
-#include "cincel.h"
+#include "ir.h"
 
 #include <errno.h>
 #include <string.h>
+
+static void dump_func(IrFunc *f, void *ctx)
+{
+    if (ctx)
+        ir_print_func(ctx, f);
+}
+
+static void dump_data(IrData *d, void *ctx)
+{
+    if (ctx)
+        ir_print_data(ctx, d);
+}
 
 int compile_c(const Options *opt, const CompileJob *job)
 {
@@ -26,8 +38,22 @@ int compile_c(const Options *opt, const CompileJob *job)
     }
 
     Program *prog = parse_program(opt);
-    (void)prog;
     if (opt->dep_mode != DEP_NONE)
         pp_write_deps(job);
+    /* -fdump-ir writes the verified IR where the assembly would go. */
+    FILE *ir_out = NULL;
+    if (opt->dump_ir) {
+        ir_out = job->output ? fopen(job->output, "w") : stdout;
+        if (!ir_out)
+            fatal("cannot open '%s' for writing: %s", job->output, strerror(errno));
+    }
+    IrSink sink = {dump_func, dump_data, ir_out};
+    lower_program(prog, &sink);
+    if (ir_out) {
+        if (ir_out == stdout ? fflush(ir_out) != 0 : fclose(ir_out) != 0)
+            fatal("cannot write '%s': %s", job->output ? job->output : "standard output",
+                  strerror(errno));
+        return 0;
+    }
     internal_error("%s: code generation is not implemented yet", job->input);
 }
