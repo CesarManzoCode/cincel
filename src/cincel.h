@@ -571,8 +571,8 @@ struct Node {
     const char *label;
 };
 
-/* Initializers as written (C11 6.7.9); their layout over the object is
- * computed when the declaration is lowered. */
+/* Initializers as written (C11 6.7.9); init.c checks them against the
+ * object's type and lays them out in Obj.init_elems. */
 typedef struct Designator Designator;
 struct Designator {
     Designator *next;
@@ -588,6 +588,19 @@ struct Initializer {
     Initializer *items;       /* { ... }: first item */
     Initializer *next;        /* next item in the enclosing list */
     Designator *designators;  /* of this item */
+};
+
+/* An initializer laid out over its object (init.c): one element per
+ * scalar, per string literal that initializes a character array, and per
+ * structure or union initialized by a single expression, in increasing
+ * offset order. Bytes not covered by any element are zero (6.7.9p10, p21). */
+typedef struct InitElem InitElem;
+struct InitElem {
+    InitElem *next;
+    int64_t offset; /* bytes from the start of the object */
+    Type *type;     /* the subobject's type, unqualified */
+    Node *expr;     /* converted to `type`; ND_STR for a character array */
+    Member *bitfield; /* the bit-field member this element stores, or NULL */
 };
 
 typedef enum ObjKind {
@@ -637,6 +650,7 @@ struct Obj {
     const char *asm_name; /* __asm__("name"); NULL if none */
     Attr *attrs;
     Initializer *init;
+    InitElem *init_elems; /* the layout of `init` (init.c) */
     /* Functions with a body. */
     Obj **params;
     int nparams;
@@ -655,5 +669,29 @@ typedef struct Program {
 
 /* Parses the whole preprocessed input started by pp_begin. */
 Program *parse_program(const Options *opt);
+
+/* ---- const.c: constant expressions (C11 6.6) ----
+ * Arithmetic constant expressions and address constants. Floating-point
+ * folding uses only operations that IEEE 754 defines exactly (+, -, *, /
+ * and conversions, each rounded to the type of the expression), so the
+ * result does not depend on the compiler that built cincel. */
+
+typedef enum ConstKind {
+    CONST_INT,   /* integer, or a pointer with a plain integer value */
+    CONST_FLOAT,
+    CONST_ADDR   /* address of `sym` or of string literal `str`, plus ival */
+} ConstKind;
+
+typedef struct ConstVal {
+    ConstKind kind;
+    int64_t ival;     /* CONST_INT: the value; CONST_ADDR: byte offset */
+    long double fval; /* CONST_FLOAT: already rounded to the type */
+    Obj *sym;         /* CONST_ADDR: object or function with static storage */
+    Node *str;        /* CONST_ADDR: string literal (ND_STR) when sym is NULL */
+} ConstVal;
+
+/* Evaluates `n` as a constant expression of the kind allowed in
+ * initializers of static storage (6.6p7); returns 0 if it is not one. */
+int eval_const(Node *n, ConstVal *out);
 
 #endif

@@ -1300,6 +1300,8 @@ static Obj *declare_typedef(DeclSpec *ds, Declarator *d, Type *t)
     o->storage = SC_TYPEDEF;
     o->attrs = d->attrs;
     declare_ident(d->name, o);
+    if (type_is_vm(t))
+        note_vm_ident(o);
     return o;
 }
 
@@ -1351,19 +1353,6 @@ static int object_alignment(DeclSpec *ds, Declarator *d, Type *t)
     if (attr_alignment(d->attrs) > aa)
         aa = attr_alignment(d->attrs);
     return aa > align ? aa : align;
-}
-
-/* Completes an array of unknown size from its initializer. */
-static Type *complete_from_init(Type *t, Initializer *init)
-{
-    if (t->kind != TY_ARRAY || t->is_vla || t->len >= 0)
-        return t;
-    int64_t n = init_array_len(init, t);
-    if (n < 0)
-        return t;
-    if (n == 0)
-        error_tok(init->tok, "zero-size array");
-    return array_of(t->base, n);
 }
 
 static void check_initializable(Declarator *d, Type *t, Token *eq)
@@ -1436,7 +1425,7 @@ static void declare_variable(DeclSpec *ds, Declarator *d, Type *t, Node ***tail)
                 error_tok(d->tok, "redefinition of '%s'", d->name);
             check_initializable(d, e->type, eq);
             e->init = parse_initializer();
-            e->type = complete_from_init(e->type, e->init);
+            init_resolve(e);
             e->is_defined = 1;
             e->tok = d->tok;
         } else if (file && sc != SC_EXTERN) {
@@ -1477,11 +1466,13 @@ static void declare_variable(DeclSpec *ds, Declarator *d, Type *t, Node ***tail)
         add_local(v);
     }
     declare_ident(d->name, v);
+    if (vm)
+        note_vm_ident(v);
     if (at_punct(P_ASSIGN)) {
         Token *eq = next_tok();
         check_initializable(d, t, eq);
         v->init = parse_initializer();
-        v->type = complete_from_init(v->type, v->init);
+        init_resolve(v);
         v->is_defined = 1;
     }
     if (!type_is_complete(v->type)) {

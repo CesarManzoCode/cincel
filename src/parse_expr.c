@@ -3,8 +3,6 @@
  * and initializers as written (6.7.9). */
 #include "parse.h"
 
-#include <errno.h>
-#include <float.h>
 #include <string.h>
 
 static Node *parse_cast(void);
@@ -114,9 +112,18 @@ static void check_modifiable(Node *n, Token *tok)
         error_tok(tok, "assignment of read-only location");
 }
 
-/* Lvalue conversion and decay (C11 6.3.2.1). */
-static Node *rvalue(Node *n)
+/* A value of incomplete structure or union type cannot be used (C11
+ * 6.3.2.1p2: only `&`, `sizeof`, `.` and `->` may take such an lvalue). */
+void check_complete_value(Node *n)
 {
+    if (type_is_record(n->type) && !type_is_complete(n->type))
+        error_tok(n->tok, "invalid use of incomplete type '%s'", type_str(n->type));
+}
+
+/* Lvalue conversion and decay (C11 6.3.2.1). */
+Node *rvalue(Node *n)
+{
+    check_complete_value(n);
     if (n->type->kind == TY_ARRAY || n->type->kind == TY_FUNC) {
         Node *a = new_node(ND_ADDR, n->tok);
         a->lhs = n;
@@ -149,7 +156,7 @@ static void lenient(Token *tok, const char *msg, Type *to, Type *from)
 }
 
 /* Converts `n` to `to` as if by assignment (C11 6.5.16.1). */
-static Node *assign_conv(Node *n, Type *to, Token *tok, const char *ctx)
+Node *assign_conv(Node *n, Type *to, Token *tok, const char *ctx)
 {
     n = rvalue(n);
     Type *from = n->type;
@@ -204,6 +211,10 @@ static int digit_value(int c)
     return 99;
 }
 
+/* A floating constant (C11 6.4.4.2), converted by the libc's strtof,
+ * strtod or strtold for its type so that the value does not depend on the
+ * compiler that built cincel. A value beyond the range of the type becomes
+ * an infinity, as IEEE arithmetic gives (`1e10000` is HUGE_VAL). */
 static Node *parse_float_constant(Token *t)
 {
     const char *s = t->text;
@@ -221,19 +232,17 @@ static Node *parse_float_constant(Token *t)
     char *copy = xstrndup(s, n);
     if (hex && !strpbrk(copy, "pP"))
         error_tok(t, "hexadecimal floating constant requires an exponent");
-    errno = 0;
     char *end;
-    long double v = strtold(copy, &end);
-    if (*end != '\0')
+    long double v;
+    if (ty == ty_float)
+        v = strtof(copy, &end);
+    else if (ty == ty_double)
+        v = strtod(copy, &end);
+    else
+        v = strtold(copy, &end);
+    if (*end != '\0' || end == copy)
         error_tok(t, "invalid suffix \"%s\" on floating constant", s + (end - copy));
     free(copy);
-    if (ty == ty_float)
-        v = (float)v;
-    else if (ty == ty_double)
-        v = (double)v;
-    if (v > LDBL_MAX || v < -LDBL_MAX || (ty == ty_float && (v > FLT_MAX || v < -FLT_MAX)) ||
-        (ty == ty_double && (v > DBL_MAX || v < -DBL_MAX)))
-        error_tok(t, "floating constant exceeds range of '%s'", type_str(ty));
     Node *nd = new_node(ND_FNUM, t);
     nd->fval = v;
     nd->type = ty;
@@ -488,10 +497,19 @@ static int ev(Node *n, int64_t *v, int doit)
             return 0;
         if (!ev(n->lhs, &a, doit) || !ev(n->rhs, &b, doit))
             return 0;
-        break;
+        return fold_int_binary(n, a, b, v, doit);
     default:
         return 0;
     }
+}
+
+/* Folds the integer binary operator `n` on operand values `a` and `b`,
+ * already converted to the operand types. Overflow, division by zero and
+ * bad shift counts are errors when `doit` is set (C11 6.6p4); otherwise the
+ * result is 0. */
+int fold_int_binary(Node *n, int64_t a, int64_t b, int64_t *v, int doit)
+{
+    Type *t = n->type;
     Type *ot = n->lhs->type;
     int sgn = type_is_signed(ot);
     uint64_t ua = (uint64_t)a, ub = (uint64_t)b;
@@ -737,6 +755,9 @@ static Node *new_cond(Node *c, Node *a, Node *b, Token *tok)
     } else if (at->kind == TY_PTR && bt->kind == TY_PTR) {
         unsigned q = at->base->quals | bt->base->quals;
         Type *x = type_unqualified(at->base), *y = type_unqualified(bt->base);
+        if ((x->kind == TY_VOID && y->kind == TY_FUNC) ||
+            (y->kind == TY_VOID && x->kind == TY_FUNC))
+            error_tok(tok, "conditional expression between 'void *' and a function pointer");
         if (x->kind == TY_VOID || y->kind == TY_VOID)
             t = pointer_to(type_qualified(ty_void, q));
         else if (type_compatible(x, y))
@@ -791,13 +812,23 @@ Node *parse_assign(void)
             n->rhs = assign_conv(r, l->type, t, "assigning to");
         } else {
             NodeKind op = assign_op(t->punct);
+            /* C11 6.5.16.2p1: for += and -= either the left operand is a
+             * pointer to a complete object type and the right one an
+             * integer, or both are arithmetic; for the others both are as
+             * the binary operator requires, which excludes pointers. */
+            r = rvalue(r);
+            if ((op == ND_ADD || op == ND_SUB) && l->type->kind == TY_PTR) {
+                if (!type_is_integer(r->type))
+                    invalid_operands(t, l, r);
+                check_pointer_arith(l->type, t);
+            } else if (!type_is_arith(l->type) || !type_is_arith(r->type)) {
+                invalid_operands(t, l, r);
+            }
             /* Check the operation as if written `l op r`. */
             Node *check = new_binary(op, l, r, t);
             n = new_node(ND_COMPOUND_ASSIGN, t);
             n->op = op;
             n->rhs = check->rhs;
-            if (l->type->kind != TY_PTR && !type_is_arith(l->type))
-                invalid_operands(t, l, r);
             n->sizeof_type = check->type; /* type the operation is done in */
         }
         n->lhs = l;
@@ -813,6 +844,7 @@ Node *parse_expr(void)
 {
     Node *n = parse_assign();
     while (at_punct(P_COMMA)) {
+        check_complete_value(n);
         Token *t = next_tok();
         Node *r = rvalue(parse_assign());
         Node *c = new_node(ND_COMMA, t);
@@ -821,6 +853,15 @@ Node *parse_expr(void)
         c->type = r->type;
         n = c;
     }
+    return n;
+}
+
+/* An expression whose value is discarded: an expression statement or a
+ * clause of `for`. */
+Node *parse_full_expr(void)
+{
+    Node *n = parse_expr();
+    check_complete_value(n);
     return n;
 }
 
@@ -902,6 +943,8 @@ static Node *explicit_cast(Node *e, Type *t, Token *tok)
     return make_cast(e, type_unqualified(t));
 }
 
+/* A compound literal (C11 6.5.2.5): an unnamed object with static storage
+ * outside functions and automatic storage inside them. */
 static Node *compound_literal(Type *t, Token *tok)
 {
     if (t->kind == TY_FUNC)
@@ -913,13 +956,6 @@ static Node *compound_literal(Type *t, Token *tok)
     Obj *o = arena_alloc(&tu_arena, sizeof *o);
     o->kind = OBJ_VAR;
     o->tok = tok;
-    o->init = parse_initializer();
-    if (t->kind == TY_ARRAY && t->len < 0) {
-        int64_t n = init_array_len(o->init, t);
-        if (n <= 0)
-            error_tok(tok, "compound literal has incomplete type '%s'", type_str(t));
-        t = array_of(t->base, n);
-    }
     o->type = t;
     o->is_defined = 1;
     if (ps.fn) {
@@ -929,9 +965,11 @@ static Node *compound_literal(Type *t, Token *tok)
         o->is_static_storage = 1;
         vec_push(&ps.prog->objs, o);
     }
+    o->init = parse_initializer();
+    init_resolve(o);
     Node *n = new_node(ND_COMPOUND_LIT, tok);
     n->var = o;
-    n->type = t;
+    n->type = o->type;
     return n;
 }
 
@@ -1571,92 +1609,4 @@ Initializer *parse_initializer(void)
     init->items = head.next;
     leave_depth();
     return init;
-}
-
-static int is_char_array_of(Type *array, Node *str)
-{
-    if (!str || str->kind != ND_STR || array->kind != TY_ARRAY)
-        return 0;
-    Type *e = type_unqualified(array->base), *s = str->type->base;
-    if (s->kind == TY_CHAR)
-        return e->kind == TY_CHAR || e->kind == TY_SCHAR || e->kind == TY_UCHAR;
-    return type_compatible(e, s);
-}
-
-/* The item after those that initialize one `t` with braces elided. This is
- * the count of the brace elision rules (6.7.9p20); an item with designators
- * ends the elided object. */
-static Initializer *skip_object(Type *t, Initializer *it, int first)
-{
-    if (!it)
-        return NULL;
-    if (!first && it->designators)
-        return it;
-    if (!it->expr || type_is_scalar(t))
-        return it->next;
-    if (is_char_array_of(t, it->expr))
-        return it->next;
-    if (type_is_record(t) && type_is_record(it->expr->type) &&
-        type_compatible(type_unqualified(t), type_unqualified(it->expr->type)))
-        return it->next;
-    if (t->kind == TY_ARRAY) {
-        for (int64_t i = 0; i < t->len && it; i++, first = 0) {
-            if (!first && it->designators)
-                return it;
-            it = skip_object(t->base, it, first);
-        }
-        return it;
-    }
-    if (type_is_record(t)) {
-        for (Member *m = t->rec->members; m && it; m = m->next) {
-            if (m->is_bitfield && !m->name)
-                continue;
-            if (!first && it->designators)
-                return it;
-            it = skip_object(m->type, it, first);
-            first = 0;
-            if (t->kind == TY_UNION)
-                break;
-        }
-        return it;
-    }
-    return it->next;
-}
-
-int64_t init_array_len(Initializer *init, Type *array)
-{
-    if (init->expr)
-        return is_char_array_of(array, init->expr) ? (int64_t)init->expr->strlen : -1;
-    Initializer *it = init->items;
-    if (it && !it->next && !it->designators && is_char_array_of(array, it->expr))
-        return (int64_t)it->expr->strlen;
-    int64_t idx = 0, max = 0;
-    while (it) {
-        if (it->designators) {
-            Designator *d = it->designators;
-            if (!d->index)
-                error_tok(d->tok, "field name not in record or union initializer");
-            int64_t lo, hi;
-            eval_int_const(d->index, &lo);
-            hi = lo;
-            if (d->index_hi)
-                eval_int_const(d->index_hi, &hi);
-            if (lo < 0 || hi < lo)
-                error_tok(d->tok, "array index in initializer out of bounds");
-            idx = hi;
-            if (d->next) {
-                /* A designator into the element: it covers that one only. */
-                it = it->next;
-                idx++;
-                if (idx > max)
-                    max = idx;
-                continue;
-            }
-        }
-        it = skip_object(array->base, it, 1);
-        idx++;
-        if (idx > max)
-            max = idx;
-    }
-    return max;
 }

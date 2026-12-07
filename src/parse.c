@@ -183,6 +183,7 @@ void push_scope(ScopeKind kind)
     Scope *s = xcalloc(1, sizeof *s);
     s->kind = kind;
     s->parent = ps.scope;
+    s->vm_saved = ps.vm_chain;
     ps.scope = s;
 }
 
@@ -190,6 +191,7 @@ void pop_scope(void)
 {
     Scope *s = ps.scope;
     ps.scope = s->parent;
+    ps.vm_chain = s->vm_saved;
     map_free(&s->idents);
     map_free(&s->tags);
     free(s);
@@ -241,6 +243,29 @@ void add_local(Obj *var)
     ps.locals_tail = var;
 }
 
+void note_vm_ident(Obj *o)
+{
+    if (!ps.fn)
+        return;
+    VmLink *l = arena_alloc(&tu_arena, sizeof *l);
+    l->parent = ps.vm_chain;
+    l->var = o;
+    ps.vm_chain = l;
+}
+
+/* Whether every identifier of variably modified type in scope at `to` is
+ * also in scope at `from`, so that a jump from `from` to `to` does not
+ * enter the scope of one. */
+static int vm_chain_within(VmLink *to, VmLink *from)
+{
+    if (!to)
+        return 1;
+    for (VmLink *l = from; l; l = l->parent)
+        if (l == to)
+            return 1;
+    return 0;
+}
+
 /* ---- statements (C11 6.8) ---- */
 
 typedef struct CaseRange {
@@ -251,6 +276,7 @@ typedef struct CaseRange {
 typedef struct SwitchCtx {
     struct SwitchCtx *outer;
     Type *type; /* promoted type of the controlling expression */
+    VmLink *vm_chain; /* at the switch statement */
     Vec(CaseRange) cases;
     Token *default_tok;
 } SwitchCtx;
@@ -294,10 +320,19 @@ static Node *parse_labeled_body(Token *label_tok)
     return parse_stmt();
 }
 
+/* C11 6.8.4.2p2: a case or default label may not be in the scope of an
+ * identifier of variably modified type that the switch is not in. */
+static void check_switch_jump(Token *t)
+{
+    if (ps.vm_chain != cur_switch->vm_chain)
+        error_tok(t, "switch jumps into scope of identifier with variably modified type");
+}
+
 static Node *parse_case(Token *t)
 {
     if (!cur_switch)
         error_tok(t, "case label not within a switch statement");
+    check_switch_jump(t);
     Node *n = new_node(ND_CASE, t);
     int64_t lo = wrap_to_type(parse_int_const("case label"), cur_switch->type);
     int64_t hi = lo;
@@ -335,15 +370,13 @@ static Node *parse_return(Token *t)
     }
     Node *e = parse_expr();
     expect_punct(P_SEMI);
-    if (ret->kind == TY_VOID) {
-        if (e->type->kind != TY_VOID)
-            error_tok(t, "'return' with a value, in function returning void");
-        n->lhs = e; /* a void expression in a void function: accepted by C11 */
-        return n;
-    }
+    /* C11 6.8.6.4p1: no expression in a function returning void, not even
+     * a void one; p3: the value is converted as if by assignment. */
+    if (ret->kind == TY_VOID)
+        error_tok(t, "'return' with a value, in function returning void");
     if (e->type->kind == TY_VOID)
         error_tok(e->tok, "void value not ignored as it ought to be");
-    n->lhs = new_cast(e, type_unqualified(ret));
+    n->lhs = assign_conv(e, ret, t, "returning");
     return n;
 }
 
@@ -357,7 +390,10 @@ static Node *parse_stmt(void)
         next_tok();
         if (map_get(&ps.labels, t->text, t->len))
             error_tok(t, "duplicate label '%s'", t->text);
-        map_put(&ps.labels, t->text, t->len, t);
+        LabelDef *ld = arena_alloc(&tu_arena, sizeof *ld);
+        ld->tok = t;
+        ld->vm_chain = ps.vm_chain;
+        map_put(&ps.labels, t->text, t->len, ld);
         n = new_node(ND_LABEL, t);
         n->label = t->text;
         n->body = parse_labeled_body(t);
@@ -399,7 +435,7 @@ static Node *parse_stmt(void)
             error_tok(e->tok, "switch quantity not an integer");
         n->cond = new_cast(e, int_promote(e->type));
         expect_punct(P_RPAREN);
-        SwitchCtx sw = {cur_switch, n->cond->type, {0}, NULL};
+        SwitchCtx sw = {cur_switch, n->cond->type, ps.vm_chain, {0}, NULL};
         cur_switch = &sw;
         ps.switch_depth++;
         n->body = parse_sub_stmt();
@@ -450,14 +486,14 @@ static Node *parse_stmt(void)
             n->init = b;
         } else if (!accept_punct(P_SEMI)) {
             n->init = new_node(ND_EXPR_STMT, peek(0));
-            n->init->lhs = parse_expr();
+            n->init->lhs = parse_full_expr();
             expect_punct(P_SEMI);
         }
         if (!at_punct(P_SEMI))
             n->cond = parse_condition();
         expect_punct(P_SEMI);
         if (!at_punct(P_RPAREN))
-            n->inc = parse_expr();
+            n->inc = parse_full_expr();
         expect_punct(P_RPAREN);
         ps.loop_depth++;
         n->body = parse_sub_stmt();
@@ -473,6 +509,7 @@ static Node *parse_stmt(void)
         next_tok();
         if (!cur_switch)
             error_tok(t, "'default' label not within a switch statement");
+        check_switch_jump(t);
         if (cur_switch->default_tok)
             error_tok(t, "multiple default labels in one switch");
         cur_switch->default_tok = t;
@@ -503,7 +540,7 @@ static Node *parse_stmt(void)
         expect_punct(P_SEMI);
         n = new_node(ND_GOTO, t);
         n->label = l->text;
-        GotoRef g = {l->text, l};
+        GotoRef g = {l->text, l, ps.vm_chain};
         vec_push(&ps.gotos, g);
         break;
     }
@@ -515,7 +552,7 @@ static Node *parse_stmt(void)
         if (at_declaration())
             error_tok(t, "expected statement before '%s'", t->text);
         n = new_node(ND_EXPR_STMT, t);
-        n->lhs = parse_expr();
+        n->lhs = parse_full_expr();
         expect_punct(P_SEMI);
         break;
     }
@@ -577,6 +614,7 @@ void parse_function_body(Obj *fn, Obj **params, int nparams)
     init->expr->strlen = strlen(fn->name) + 1;
     init->expr->type = array_of(ty_char, (int64_t)strlen(fn->name) + 1);
     func->init = init;
+    init_resolve(func);
     func->is_defined = 1;
     declare_ident(func->name, func);
     vec_push(&ps.prog->objs, func);
@@ -586,10 +624,14 @@ void parse_function_body(Obj *fn, Obj **params, int nparams)
 
     for (size_t i = 0; i < ps.gotos.len; i++) {
         GotoRef *g = &ps.gotos.data[i];
-        if (!map_get(&ps.labels, g->label, strlen(g->label)))
+        LabelDef *ld = map_get(&ps.labels, g->label, strlen(g->label));
+        if (!ld)
             error_tok(g->tok, "label '%s' used but not defined", g->label);
+        if (!vm_chain_within(ld->vm_chain, g->vm_chain))
+            error_tok(g->tok, "jump into scope of identifier with variably modified type");
     }
     ps.fn = NULL;
+    ps.vm_chain = NULL;
 }
 
 /* ---- translation unit (C11 6.9) ---- */
