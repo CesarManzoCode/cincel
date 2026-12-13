@@ -1,0 +1,5 @@
+/* 9 is not an octal digit (C11 6.4.4.1p1). */
+int main(void)
+{
+    return 09;
+}

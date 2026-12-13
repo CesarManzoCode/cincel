@@ -1,0 +1,39 @@
+#! /bin/sh
+# c-testsuite runner for cincel (runners/single-exec/cincel).
+# Invoked as ./runners/single-exec/cincel tests/single-exec/NNNNN.c from the
+# base directory; compiles with $CINCEL (default: cincel in PATH) at
+# -std=c11 -O1, runs the program and compares stdout+stderr with the
+# expected file. Exits nonzero on failure. The link adds -lm: the functions
+# of <math.h> belong to the C library (C11 7.12) and the glibc keeps them
+# in libm, which a C compiler driver does not add by itself.
+
+set -e
+set -u
+
+if ! test "x86_64" = "$(uname -m)"
+then
+    echo "incorrect host for test" 1>&2
+    exit 1
+fi
+
+CINCEL=${CINCEL:-cincel}
+t=$1
+
+cat "$t"
+
+set -x
+
+if ! "$CINCEL" -std=c11 -O1 "$t" -o "$t.bin" -lm
+then
+    exit 1
+fi
+
+if ! "$t.bin" > "$t.output" 2>&1
+then
+    exit 1
+fi
+
+if ! diff -u "$t.expected" "$t.output"
+then
+    exit 1
+fi

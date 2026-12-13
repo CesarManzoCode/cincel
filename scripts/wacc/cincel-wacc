@@ -1,0 +1,57 @@
+#!/bin/sh
+# Wrapper for test_compiler of writing-a-c-compiler-tests (vault/CONTRACT.md,
+# section 6 and D16). Only invokes $CINCEL (default: build/cincel of this
+# repository).
+#
+#   cincel-wacc [options] X.c        X, the executable, next to X.c
+#   cincel-wacc [options] -c X.c     X.o next to X.c
+#   cincel-wacc [options] -S X.c     X.s next to X.c
+#   --fold-constants, --eliminate-unreachable-code, --propagate-copies and
+#   --eliminate-dead-stores become -O1.
+#   --lex, --parse, --validate, --tacky and --codegen compile up to -S into a
+#   temporary directory and leave no output.
+# Any other option (-lm, -O0, ...) goes to cincel unchanged. Exits with
+# cincel's status.
+set -u
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+CINCEL=${CINCEL:-$here/../../build/cincel}
+
+mode=link
+src=
+opts=
+add_opt() {
+    # Quote for eval: the only unsafe character inside '' is '.
+    q=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
+    opts="$opts '$q'"
+}
+
+for arg in "$@"; do
+    case $arg in
+    --lex|--parse|--validate|--tacky|--codegen) mode=stage ;;
+    --fold-constants|--eliminate-unreachable-code|--propagate-copies|--eliminate-dead-stores)
+        add_opt -O1 ;;
+    -c) [ "$mode" = stage ] || mode=object ;;
+    -S) [ "$mode" = stage ] || mode=asm ;;
+    -*) add_opt "$arg" ;;
+    *.c)
+        [ -z "$src" ] || { echo "cincel-wacc: more than one source file" >&2; exit 2; }
+        src=$arg ;;
+    *) add_opt "$arg" ;;
+    esac
+done
+[ -n "$src" ] || { echo "cincel-wacc: no source file" >&2; exit 2; }
+
+base=${src%.c}
+case $mode in
+stage)
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/cincel-wacc.XXXXXX") || exit 1
+    eval "\"\$CINCEL\" $opts -S \"\$src\" -o \"\$tmp/out.s\""
+    status=$?
+    rm -rf "$tmp"
+    exit "$status"
+    ;;
+object) eval "exec \"\$CINCEL\" $opts -c \"\$src\" -o \"\$base.o\"" ;;
+asm) eval "exec \"\$CINCEL\" $opts -S \"\$src\" -o \"\$base.s\"" ;;
+link) eval "exec \"\$CINCEL\" \"\$src\" $opts -o \"\$base\"" ;;
+esac

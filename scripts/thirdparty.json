@@ -1,0 +1,122 @@
+{
+  "source": "vault/RESEARCH.md, section \"Revisiones fijadas\"",
+  "entries": [
+    {
+      "name": "c-testsuite",
+      "kind": "git",
+      "url": "https://github.com/c-testsuite/c-testsuite",
+      "commit": "5c7275656d751de0e68b2d340a95b5681858ed07",
+      "dir": "c-testsuite"
+    },
+    {
+      "name": "writing-a-c-compiler-tests",
+      "kind": "git",
+      "url": "https://github.com/nlsandler/writing-a-c-compiler-tests",
+      "commit": "ae12014d2dec14488f3f80d14df4b6d8e4634d7d",
+      "dir": "writing-a-c-compiler-tests"
+    },
+    {
+      "name": "gcc-torture",
+      "kind": "archive",
+      "version": "16.2.0",
+      "url": "https://ftp.gnu.org/gnu/gcc/gcc-16.2.0/gcc-16.2.0.tar.xz",
+      "sha256": "e6738e29597f733270731aa90600f37ffdc045079dfc27ec7e8192cc81085c3e",
+      "extract": ["gcc/testsuite/gcc.c-torture"],
+      "dir": "gcc-16.2.0"
+    },
+    {
+      "name": "sqlite-src",
+      "kind": "archive",
+      "version": "3.54.1",
+      "url": "https://sqlite.org/2026/sqlite-src-3540100.zip",
+      "sha256": "387e7f6cad4797b17848c07d453dc6606917bb356a6cfe5a3abafd38c240c71b",
+      "dir": "sqlite-src-3540100"
+    },
+    {
+      "name": "sqlite-amalgamation",
+      "kind": "archive",
+      "version": "3.54.1",
+      "url": "https://sqlite.org/2026/sqlite-amalgamation-3540100.zip",
+      "sha256": "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9",
+      "dir": "sqlite-amalgamation-3540100"
+    },
+    {
+      "name": "lua",
+      "kind": "archive",
+      "version": "5.4.9",
+      "url": "https://www.lua.org/ftp/lua-5.4.9.tar.gz",
+      "sha256": "2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6",
+      "dir": "lua-5.4.9"
+    },
+    {
+      "name": "lua-tests",
+      "kind": "archive",
+      "version": "5.4.9",
+      "url": "https://www.lua.org/tests/lua-5.4.9-tests.tar.gz",
+      "sha256": "7d971845f545ffc09fbb3128a86b2c6524161c70d0fdf0154a16e8c00c343fca",
+      "dir": "lua-5.4.9-tests"
+    },
+    {
+      "name": "zlib",
+      "kind": "archive",
+      "version": "1.4",
+      "url": "https://zlib.net/zlib-1.4.tar.gz",
+      "sha256": "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584",
+      "dir": "zlib-1.4"
+    },
+    {
+      "name": "bzip2",
+      "kind": "archive",
+      "version": "1.0.8",
+      "url": "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz",
+      "sha256": "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
+      "dir": "bzip2-1.0.8"
+    },
+    {
+      "name": "libpng",
+      "kind": "archive",
+      "version": "1.6.59",
+      "url": "https://download.sourceforge.net/libpng/libpng-1.6.59.tar.xz",
+      "sha256": "d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389",
+      "dir": "libpng-1.6.59"
+    },
+    {
+      "name": "xz",
+      "kind": "archive",
+      "version": "5.8.5",
+      "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.xz",
+      "sha256": "753b33d20371fc0765e202763ef7771000b255fcb0b73951cf8c2baa86be47d2",
+      "dir": "xz-5.8.5"
+    },
+    {
+      "name": "pcre2",
+      "kind": "archive",
+      "version": "10.49",
+      "url": "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2",
+      "sha256": "53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384",
+      "dir": "pcre2-10.49"
+    },
+    {
+      "name": "libyaml",
+      "kind": "archive",
+      "version": "0.2.5",
+      "url": "https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz",
+      "sha256": "c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4",
+      "dir": "yaml-0.2.5"
+    },
+    {
+      "name": "csmith",
+      "kind": "git",
+      "url": "https://github.com/csmith-project/csmith",
+      "commit": "0cdc710315cfee9035e22ef4363ca479270d1934",
+      "dir": "csmith"
+    },
+    {
+      "name": "yarpgen",
+      "kind": "git",
+      "url": "https://github.com/intel/yarpgen",
+      "commit": "95bbeab657f1dbcbc37d3b55c6f06455aed02b54",
+      "dir": "yarpgen"
+    }
+  ]
+}

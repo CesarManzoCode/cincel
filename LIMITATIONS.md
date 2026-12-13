@@ -8,6 +8,28 @@ Fuente única de lo que cincel no hace o no demuestra. Ningún otro archivo repi
 - No implementa ensamblador en línea, funciones anidadas, etiquetas como valores, tipos vectoriales, `__int128`, tipos `_FloatN`, `__builtin_apply` ni `#pragma pack`.
 - No define `__GNUC__`: los programas que esconden código detrás de esa macro toman su camino portable.
 - `__DATE__` y `__TIME__` valen la época 0 salvo que se defina `SOURCE_DATE_EPOCH`.
+- Las violaciones de restricción de C11 en declaraciones son errores aunque gcc las acepte como extensión: enumeradores fuera del rango de `int`, `enum etiqueta` antes de su definición, arreglos de tamaño cero, una estructura con miembro de arreglo flexible dentro de otra estructura o de un arreglo, estructuras sin miembros con nombre, `{}` vacío y constantes decimales que no caben en `long long`. Código de terceros que dependa de esas extensiones no compila.
+- Las violaciones de restricción de C11 en expresiones, sentencias e inicializadores también son errores aunque gcc solo avise: `return` con una expresión (aunque sea `void`) en una función que devuelve `void`, `?:` entre `void *` y un puntero a función, e inicializar un miembro de arreglo flexible. Código de terceros que dependa de eso no compila.
+- Otras violaciones de restricción que gcc solo avisa también son errores: convertir sin *cast* entre un puntero a función y `void *` (en asignación, inicialización, argumento o `return`; C11 6.5.16.1p1), asignar un puntero a un tipo calificado a uno que pierde el calificador (por ejemplo, `const void *` a `void *`; C11 6.5.16.1p1) y un `?:` con un solo operando `void` (C11 6.5.15p3), aunque ese operando sea una expresión-sentencia. Código de terceros que dependa de eso no compila.
+- Un inicializador que reemplaza solo una parte de una estructura o unión ya inicializada con una sola expresión (por ejemplo `{ .s = otra, .s.x = 1 }`) se rechaza aunque C11 lo permite.
+- Un objeto con duración estática no acepta como inicializador un literal compuesto de estructura (`static struct s x = (struct s){1};`), que gcc admite como extensión; la dirección de un literal compuesto de ámbito de archivo sí es constante.
+- `-fpermissive` no baja a aviso la pérdida de calificadores entre punteros (por ejemplo, de `const char *` a `char *`): sigue siendo error.
+- De los atributos solo actúan `aligned`, `packed`, `noreturn`, `weak`, `alias`, `section`, `visibility`, `constructor`, `destructor`, `used` y `unused`; los demás se analizan y se ignoran, entre ellos `mode` y `vector_size`, que en gcc cambian el tipo declarado.
+- Las etiquetas `__asm__("nombre")` en variables locales automáticas se rechazan: en gcc declaran variables de registro, que pertenecen al ensamblador en línea.
+- El analizador descarta los `#pragma` (incluidos `#pragma STDC ...`).
+- Un campo de bits de una estructura empaquetada que ocupa más de 8 bytes (un `long long` de más de 56 bits que no empieza en el borde de un byte) se rechaza con un error.
+- El tamaño de un arreglo de longitud variable escrito en un nombre de tipo de un *cast* o de `sizeof` (por ejemplo `(int (*)[n])p`) se evalúa cada vez que se usa el tipo, no una sola vez donde aparece el nombre de tipo; si `n` cambia entre el *cast* y la aritmética de punteros, el resultado difiere del que pide C11 6.7.6.2p2. Los tamaños de declaraciones, `typedef` y parámetros sí se evalúan una vez en su declarador.
+- Las llamadas a una función llamada `alloca` o `__builtin_alloca` con un argumento se compilan como reserva de pila en el marco, aunque el programa defina su propia función con ese nombre.
+- Una etiqueta `case` o `default` dentro de una expresión-sentencia `({ ... })` del cuerpo de un `switch` no se admite (error interno).
+- En datos estáticos, un NaN de `long double` se escribe como el NaN silencioso canónico: se pierden su signo y su carga útil.
+
+## Preprocesador
+
+- No implementa `__VA_OPT__`, `#assert`, `#unassert` ni los operadores `__has_attribute`, `__has_builtin`, `__has_c_attribute` y `__has_extension`; como no están definidos, las cabeceras que preguntan por ellos con `defined` toman su camino alternativo.
+- `-E` no conserva comentarios ni sangría; no existen `-C`, `-CC`, `-P`, `-dM`, `-dD` ni `-MG`.
+- Un identificador escrito con nombres de carácter universal (`é`) sale en UTF-8 en `-E` y en el operador `#`.
+- La redefinición incompatible de una macro, los tokens sobrantes tras `#else`, `#endif`, `#undef` o `#include`, y una macro de objeto sin espacio tras su nombre son errores, porque C11 los prohíbe; gcc solo avisa, así que código de terceros que dependa de ese aviso no compila.
+- `#ident` y `#sccs` se aceptan y se descartan; en archivos `.S`, las líneas `# texto` que no son directivas se descartan como comentarios.
 
 ## Plataforma y cadena
 
@@ -15,6 +37,8 @@ Fuente única de lo que cincel no hace o no demuestra. Ningún otro archivo repi
 - Ensambla y enlaza con GNU `as` y `ld` del sistema: no tiene ensamblador ni enlazador propios.
 - No enlaza estáticamente (`-static` se rechaza): la `libc.a` de glibc necesita `libgcc`, que cincel no usa.
 - No emite información de depuración (`-g` se acepta y se ignora).
+- `_Thread_local` usa el modelo *local-exec* para los objetos definidos en la propia unidad, como fija el contrato: un objeto así no puede ir en una biblioteca compartida (`-shared`), porque `ld` rechaza la reubicación `@TPOFF` fuera de un ejecutable. Los objetos de otra unidad usan *initial-exec*, que en una biblioteca cargada con `dlopen` después del arranque puede fallar si no queda espacio de TLS estático.
+- La conversión de `unsigned long` a `float`, `double` o `long double` pasa por el x87 y supone la precisión extendida con que Linux arranca los procesos: un programa que baje el control de precisión del x87 obtiene ahí un doble redondeo. La aritmética de `long double` también depende de ese control, igual que con gcc.
 
 ## Optimización
 
@@ -23,6 +47,8 @@ Fuente única de lo que cincel no hace o no demuestra. Ningún otro archivo repi
 ## Verificación
 
 - Los resultados de rendimiento valen solo para el 5600G donde se midieron; no se extrapolan.
+- El umbral de c-testsuite de la sección 7 del contrato (al menos 215 de 220 aprobadas) es inviable junto con la regla de diagnósticos de su sección 2.5. Siete pruebas (00095, 00144, 00170, 00209, 00210, 00213 y 00216) usan construcciones que C11 prohíbe por restricción o por sintaxis y que gcc acepta como extensión. cincel las rechaza, así que esas pruebas van en `cincel.skip` con su motivo. Por lectura, sin correr la suite, el máximo alcanzable es 213 de 220. `scripts/c-testsuite.sh` conserva el umbral de 215 hasta que el contrato se corrija.
+- cincel no evalúa en compilación las funciones de `<math.h>`, como hace gcc con `sin(2)`, y la glibc las tiene en `libm`. Por eso el runner de c-testsuite enlaza con `-lm` (prueba 00174); con eso no se cumple al pie de la letra «compila con `$CINCEL -std=c11 -O1`».
 - La suite `gcc.c-torture/execute/ieee` no se corre; de `gcc.c-torture/execute` se omiten, con motivo publicado, las pruebas que usan extensiones fuera de alcance.
 - SQLite se prueba en el modo `veryquick` de `testrunner.tcl`, no en `full` ni `all`.
 - Los proyectos con libtool se construyen con `--disable-shared`.
