@@ -217,6 +217,8 @@ static InputLang parse_lang(const char *name)
 {
     if (strcmp(name, "c") == 0)
         return LANG_C;
+    if (strcmp(name, "cpp-output") == 0)
+        return LANG_CPP_OUTPUT;
     if (strcmp(name, "assembler") == 0)
         return LANG_ASM;
     if (strcmp(name, "assembler-with-cpp") == 0)
@@ -281,7 +283,16 @@ static void parse_args(int argc, char **argv)
         } else if (strcmp(a, "-rdynamic") == 0) {
             rdynamic = 1;
         } else if (strcmp(a, "-pthread") == 0) {
+            /* As with other cc drivers: _REENTRANT for the headers, and
+             * -lpthread at link time. */
             opt.pthread = 1;
+            vec_push(&opt.macros, ((MacroArg){'D', "_REENTRANT"}));
+        } else if (strcmp(a, "-dumpmachine") == 0) {
+            printf("x86_64-linux-gnu\n");
+            exit(0);
+        } else if (strcmp(a, "-dumpversion") == 0) {
+            printf("%s\n", CINCEL_VERSION);
+            exit(0);
         } else if (strcmp(a, "-nostdinc") == 0) {
             opt.nostdinc = 1;
         } else if (strcmp(a, "-ansi") == 0) {
@@ -456,7 +467,9 @@ static void assemble(const char *input, const char *out)
     vec_push(&args, "--64");
     vec_push(&args, "-o");
     vec_push(&args, out);
-    vec_push(&args, input);
+    /* Without a file name, as reads standard input. */
+    if (strcmp(input, "-") != 0)
+        vec_push(&args, input);
     pending_output = out;
     if (run_command(&args) != 0)
         exit(EXIT_ERROR);

@@ -1148,6 +1148,16 @@ static void do_define(Lexer *lx)
     m->body = body.data;
     m->nbody = body.len;
 
+    /* Without __GNUC__, the glibc's <sys/cdefs.h> defines __attribute__(x)
+     * and __extension__ away. cincel keeps both as keywords (CONTRACT 2.1),
+     * so the attributes of the system headers (such as the packed struct
+     * epoll_event) and of the program after them keep their effect. The
+     * names are reserved (C11 7.1.3), so ignoring the definition is
+     * allowed; a program's own definition outside system headers stands. */
+    if (pp.file->system &&
+        (!strcmp(name->text, "__attribute__") || !strcmp(name->text, "__extension__")))
+        return;
+
     Macro *old = find_macro(name);
     if (old) {
         if (old->kind != MK_OBJECT && old->kind != MK_FUNCTION)
