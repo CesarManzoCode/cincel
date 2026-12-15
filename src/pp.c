@@ -307,10 +307,42 @@ static const char *intern_owned(char *s)
     return r;
 }
 
+/* Whether `a` and `b` name the same existing directory. */
+static int same_dir(const char *a, const char *b)
+{
+    struct stat sa, sb;
+    return stat(a, &sa) == 0 && stat(b, &sb) == 0 && S_ISDIR(sa.st_mode) &&
+           sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+}
+
+/* As with other cc drivers, an -I directory that is also a system directory
+ * (a fixed one, unless -nostdinc, or an -isystem one) is not searched as a
+ * user directory: it keeps its place and its system status further down the
+ * chain. Programs pass -I/usr/include through tools such as tclConfig.sh;
+ * taking it as a user directory would put the glibc headers before the
+ * embedded ones and make <sys/cdefs.h> a user header, whose definition of
+ * __attribute__ would then stand (see find_include and the handling of
+ * __attribute__ in system headers). */
+static int is_system_dir(const Options *opt, const char *dir)
+{
+    for (size_t i = 0; i < opt->system_dirs.len; i++)
+        if (same_dir(dir, opt->system_dirs.data[i]))
+            return 1;
+    if (opt->nostdinc)
+        return 0;
+    static const char *const fixed[] = {"/usr/local/include", "/usr/include/x86_64-linux-gnu",
+                                        "/usr/include"};
+    for (size_t i = 0; i < sizeof fixed / sizeof fixed[0]; i++)
+        if (same_dir(dir, fixed[i]))
+            return 1;
+    return 0;
+}
+
 static void build_search_chain(const Options *opt)
 {
     for (size_t i = 0; i < opt->include_dirs.len; i++)
-        vec_push(&pp.chain, ((SearchDir){opt->include_dirs.data[i], 0, 0}));
+        if (!is_system_dir(opt, opt->include_dirs.data[i]))
+            vec_push(&pp.chain, ((SearchDir){opt->include_dirs.data[i], 0, 0}));
     if (!opt->nostdinc)
         vec_push(&pp.chain, ((SearchDir){NULL, 1, 0}));
     for (size_t i = 0; i < opt->system_dirs.len; i++)
