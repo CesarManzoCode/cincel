@@ -29,6 +29,7 @@ Fuente única de lo que cincel no hace o no demuestra. Ningún otro archivo repi
 - `-E` no conserva comentarios ni sangría; no existen `-C`, `-CC`, `-P`, `-dM`, `-dD` ni `-MG`.
 - Un identificador escrito con nombres de carácter universal (`é`) sale en UTF-8 en `-E` y en el operador `#`.
 - La redefinición incompatible de una macro, los tokens sobrantes tras `#else`, `#endif`, `#undef` o `#include`, y una macro de objeto sin espacio tras su nombre son errores, porque C11 los prohíbe; gcc solo avisa, así que código de terceros que dependa de ese aviso no compila.
+- Las definiciones de `__attribute__` y `__extension__` hechas en cabeceras del sistema se ignoran: sin `__GNUC__`, `<sys/cdefs.h>` de la glibc las define vacías, lo que borraría los atributos del programa y de las propias cabeceras (por ejemplo, el `packed` de `struct epoll_event`). Un programa que las defina en sus propios archivos sí las anula. Con eso, los atributos de las cabeceras que cincel no implementa, como `vector_size` y `mode`, llegan al analizador y se ignoran (ver «Lenguaje»).
 - `#ident` y `#sccs` se aceptan y se descartan; en archivos `.S`, las líneas `# texto` que no son directivas se descartan como comentarios.
 
 ## Plataforma y cadena

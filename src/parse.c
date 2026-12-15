@@ -396,6 +396,9 @@ static Node *parse_stmt(void)
         map_put(&ps.labels, t->text, t->len, ld);
         n = new_node(ND_LABEL, t);
         n->label = t->text;
+        /* Label attributes (unused, hot, cold) have no effect. */
+        Attr *label_attrs = NULL;
+        parse_attributes(&label_attrs);
         n->body = parse_labeled_body(t);
         leave_depth();
         return n;
@@ -409,6 +412,15 @@ static Node *parse_stmt(void)
         return n;
     }
     if (accept_punct(P_SEMI)) {
+        leave_depth();
+        return new_node(ND_NULL_STMT, t);
+    }
+    if (peek_kw(0) == KW_ATTRIBUTE) {
+        /* An attribute statement such as __attribute__((fallthrough));
+         * a null statement for cincel. */
+        Attr *stmt_attrs = NULL;
+        parse_attributes(&stmt_attrs);
+        expect_punct(P_SEMI);
         leave_depth();
         return new_node(ND_NULL_STMT, t);
     }

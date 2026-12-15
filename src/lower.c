@@ -1164,6 +1164,10 @@ static int gen_call(Node *n)
         i->dst = ir_new_vreg(L.f, i->type);
         result = i->dst;
     }
+    /* A noreturn function (_Noreturn or __attribute__((noreturn))) does not
+     * come back: what follows the call is unreachable (CONTRACT 2.1). */
+    if (direct && direct->is_noreturn)
+        emit(IR_UNREACHABLE, IT_VOID);
     return result;
 }
 
@@ -2115,6 +2119,19 @@ static void lower_data(Obj *o)
 void lower_program(Program *prog, const IrSink *s)
 {
     sink = s;
+    /* The target of __attribute__((alias("x"))) is used even if no C
+     * expression names it. */
+    for (size_t i = 0; i < prog->objs.len; i++) {
+        Attr *a = find_attr(prog->objs.data[i]->attrs, "alias");
+        if (!a || !a->string)
+            continue;
+        for (size_t j = 0; j < prog->objs.len; j++) {
+            Obj *t = prog->objs.data[j];
+            const char *name = t->asm_name ? t->asm_name : t->name;
+            if (t->kind == OBJ_FUNC && name && !t->is_local && !strcmp(name, a->string))
+                t->is_used = 1;
+        }
+    }
     /* Names of block-scope statics and compound literals follow the order
      * of the source, not the order of first use. */
     for (size_t i = 0; i < prog->objs.len; i++) {

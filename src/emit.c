@@ -468,7 +468,12 @@ void emit_func(Emitter *e, MFunc *mf)
     else
         fprintf(out, "\t.text\n");
     emit_binding(e, g, "function");
-    fprintf(out, "\t.align\t16\n");
+    /* Functions start on 16 bytes, or on a larger __attribute__((aligned)). */
+    int64_t align = 16;
+    for (Attr *a = attrs; a; a = a->next)
+        if (!strcmp(a->name, "aligned") && a->value > align)
+            align = a->value;
+    fprintf(out, "\t.align\t%lld\n", (long long)align);
     fprintf(out, "%s:\n", g->name);
     fprintf(out, "\tpushq\t%%rbp\n\tmovq\t%%rsp, %%rbp\n");
     if (mf->frame_size)
