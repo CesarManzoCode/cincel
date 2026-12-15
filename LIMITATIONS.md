@@ -47,8 +47,8 @@ Fuente única de lo que cincel no hace o no demuestra. Ningún otro archivo repi
 ## Verificación
 
 - Los resultados de rendimiento valen solo para el 5600G donde se midieron; no se extrapolan.
-- El umbral de c-testsuite de la sección 7 del contrato (al menos 215 de 220 aprobadas) es inviable junto con la regla de diagnósticos de su sección 2.5. Siete pruebas (00095, 00144, 00170, 00209, 00210, 00213 y 00216) usan construcciones que C11 prohíbe por restricción o por sintaxis y que gcc acepta como extensión. cincel las rechaza, así que esas pruebas van en `cincel.skip` con su motivo. Por lectura, sin correr la suite, el máximo alcanzable es 213 de 220. `scripts/c-testsuite.sh` conserva el umbral de 215 hasta que el contrato se corrija.
-- cincel no evalúa en compilación las funciones de `<math.h>`, como hace gcc con `sin(2)`, y la glibc las tiene en `libm`. Por eso el runner de c-testsuite enlaza con `-lm` (prueba 00174); con eso no se cumple al pie de la letra «compila con `$CINCEL -std=c11 -O1`».
+- En c-testsuite, siete pruebas (00095, 00144, 00170, 00209, 00210, 00213 y 00216) usan construcciones que C11 prohíbe por restricción o por sintaxis y que gcc acepta como extensión. cincel las rechaza, como pide la sección 2.5 del contrato, y esas pruebas van en `cincel.skip` con su motivo. El umbral original de la sección 7 (215 de 220) era inviable con esa regla; el contrato lo bajó a 213 de 220, el máximo alcanzable.
+- cincel no evalúa en compilación las funciones de `<math.h>`, como hace gcc con `sin(2)`, y la glibc las tiene en `libm`. Por eso el runner de c-testsuite enlaza con `-lm` (prueba 00174), como admite la sección 6 del contrato.
 - La suite `gcc.c-torture/execute/ieee` no se corre; de `gcc.c-torture/execute` se omiten, con motivo publicado, las pruebas que usan extensiones fuera de alcance.
 - SQLite se prueba en el modo `veryquick` de `testrunner.tcl`, no en `full` ni `all`.
 - Los proyectos con libtool se construyen con `--disable-shared`.
