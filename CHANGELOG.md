@@ -2,6 +2,14 @@
 
 Cambios y decisiones de cincel por versión. Las decisiones completas están en `vault/CONTRACT.md`.
 
+## k1 — 2026-12-15
+
+- **cincel compila C11 de punta a punta en -O0 y se invoca como `cc` (`-E`, `-S`, `-c`, `-o`, `-I`, `-D`, `-U`, `-std=c11`), enlazando con `ld` contra la glibc.** Descartado: enlazar con el driver de gcc. Por qué: el contrato exige que la cadena ejecute solo `as` y `ld`. Efecto medido: k1.independence aprobado; `ldd` lista solo libc y su cargador.
+- **El umbral de c-testsuite pasa de 215 a 213 de 220 y el runner enlaza con `-lm`.** Descartado: aceptar como avisos las extensiones de gcc que C11 prohíbe. Por qué: contradiría los programas `invalid_*`, que exigen rechazarlas, y siete pruebas dependen de ellas. Efecto medido: al menos 213 de 220 aprobadas; las siete omitidas llevan su motivo en `cincel.skip`.
+- **Los programas con funciones variádicas, `main` sin `return`, arreglos de 16 bytes o más y campos de bits `unsigned int` estrechos se compilan como pide C11 y la ABI System V.** Descartado: dejar esas fallas para K2. Por qué: rompían todo callee variádico, todo `main` sin `return` y la alineación que exige wacc. Efecto medido: de no construir con GCC 16 a 998 pruebas propias aprobadas de 998; wacc capítulos 1 a 18 con 0 fallas.
+- **La construcción se corrige para GCC 16, que rechaza declaraciones implícitas y asignaciones entre punteros incompatibles.** Descartado: relajar las advertencias con banderas. Por qué: cincel debe compilar con `-pedantic -Wall -Wextra -Werror`. Efecto medido: construye sin errores; prueba nueva `tests/driver/implicit_function.sh`.
+- **cincel rechaza con código de salida distinto de 0, sin señal y sin ejecutable los programas inválidos de la suite `invalid_*`.** Descartado: tratarlos como avisos. Por qué: C11 los prohíbe y el contrato exige error. Efecto medido: `INVALID total=692 ok=692`.
+
 ## [Sin publicar]
 
 ### Añadido
