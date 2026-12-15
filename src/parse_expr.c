@@ -604,8 +604,21 @@ static Node *binary(NodeKind k, Node *l, Node *r, Type *t, Token *tok)
     return n;
 }
 
+/* An unsigned int bit-field narrower than int promotes to int, since int
+ * represents all its values (C11 6.3.1.1p2); int_promote only sees the
+ * declared type. */
+static Node *promote_bitfield(Node *n)
+{
+    if (n->kind == ND_MEMBER && n->member->is_bitfield && n->type->kind == TY_UINT &&
+        n->member->bit_width < 32)
+        return new_cast(n, ty_int);
+    return n;
+}
+
 static Node *arith_binary(NodeKind k, Node *l, Node *r, Token *tok)
 {
+    l = promote_bitfield(l);
+    r = promote_bitfield(r);
     Type *t = arith_conv(l->type, r->type);
     return binary(k, new_cast(l, t), new_cast(r, t), t, tok);
 }
@@ -687,8 +700,10 @@ static Node *new_binary(NodeKind k, Node *l, Node *r, Token *tok)
     case ND_SHL: case ND_SHR: {
         if (!type_is_integer(lt) || !type_is_integer(rt))
             invalid_operands(tok, l, r);
-        Type *t = int_promote(lt);
-        return binary(k, new_cast(l, t), new_cast(r, int_promote(rt)), t, tok);
+        l = promote_bitfield(l);
+        r = promote_bitfield(r);
+        Type *t = int_promote(l->type);
+        return binary(k, new_cast(l, t), new_cast(r, int_promote(r->type)), t, tok);
     }
     case ND_EQ: case ND_NE: case ND_LT: case ND_LE: case ND_GT: case ND_GE: {
         if (type_is_arith(lt) && type_is_arith(rt)) {
@@ -740,7 +755,9 @@ static Node *new_cond(Node *c, Node *a, Node *b, Token *tok)
     b = rvalue(b);
     Type *at = a->type, *bt = b->type, *t;
     if (type_is_arith(at) && type_is_arith(bt)) {
-        t = arith_conv(at, bt);
+        a = promote_bitfield(a);
+        b = promote_bitfield(b);
+        t = arith_conv(a->type, b->type);
         a = new_cast(a, t);
         b = new_cast(b, t);
     } else if (at->kind == TY_VOID && bt->kind == TY_VOID) {
@@ -1124,7 +1141,7 @@ static Node *parse_unary(void)
             return n;
         case P_PLUS: case P_MINUS: {
             next_tok();
-            Node *e = rvalue(parse_cast());
+            Node *e = promote_bitfield(rvalue(parse_cast()));
             if (!type_is_arith(e->type))
                 error_tok(t, "wrong type argument to unary %s", t->text);
             Type *ty = int_promote(e->type);
@@ -1136,7 +1153,7 @@ static Node *parse_unary(void)
         }
         case P_TILDE: {
             next_tok();
-            Node *e = rvalue(parse_cast());
+            Node *e = promote_bitfield(rvalue(parse_cast()));
             if (!type_is_integer(e->type))
                 error_tok(t, "wrong type argument to bit-complement");
             Type *ty = int_promote(e->type);
@@ -1849,7 +1866,7 @@ static Node *parse_stmt_expr(Token *t)
     return n;
 }
 
-static Node *implicit_function(Token *t)
+static Obj *implicit_function(Token *t)
 {
     if (ps.c99 && !ps.opt->permissive)
         error_tok(t, "implicit declaration of function '%s'", t->text);

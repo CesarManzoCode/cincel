@@ -70,6 +70,7 @@ static Type *parse_record_spec(DeclSpec *ds, SpecContext ctx);
 static Type *parse_enum_spec(DeclSpec *ds, SpecContext ctx);
 static void parse_declarator(Declarator *d, DeclMode mode);
 static Type *build_type(Type *base, Declarator *d);
+static void check_array_quals(Declarator *d, int allow_outermost);
 
 static const char *ctx_name(SpecContext ctx)
 {

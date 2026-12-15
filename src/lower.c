@@ -128,11 +128,15 @@ static int is_dynamic(Type *t)
     return t->kind == TY_ARRAY && type_is_vm(t);
 }
 
+/* An array variable of 16 bytes or more is aligned to at least 16 (System V
+ * x86-64 ABI 3.1.2), whatever its element type. */
 static int obj_align(Obj *o)
 {
     int a = type_align(o->type);
     if (o->align > a)
         a = o->align;
+    if (o->type->kind == TY_ARRAY && !type_is_vm(o->type) && type_size(o->type) >= 16 && a < 16)
+        a = 16;
     return a > 0 ? a : 1;
 }
 
@@ -1185,8 +1189,9 @@ static int gen_va(Node *n)
 {
     switch (n->kind) {
     case ND_VA_START: {
+        int ap = gen_expr(n->lhs);
         IrInst *i = emit(IR_VA_START, IT_VOID);
-        i->a = gen_expr(n->lhs);
+        i->a = ap;
         return 0;
     }
     case ND_VA_ARG: {
@@ -1970,9 +1975,10 @@ static void lower_function(Obj *fn)
     if (!terminated(L.cur)) {
         /* Reaching the } of main returns 0 (C11 5.1.2.2.3); of another
          * function, an unspecified value the caller may not use. */
+        int zero = is_main(fn) ? iconst(IT_I32, 0) : 0;
         IrInst *i = emit(IR_RET, IT_VOID);
         if (is_main(fn))
-            i->a = iconst(IT_I32, 0);
+            i->a = zero;
     }
     for (size_t k = 0; k < L.gotos.len; k++) {
         PendingGoto *g = &L.gotos.data[k];
