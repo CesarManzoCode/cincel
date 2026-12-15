@@ -12,6 +12,12 @@
  * deeper input is an error instead of a stack overflow. */
 #define MAX_PARSE_DEPTH 512
 
+/* Height limit of the left-leaning trees that loops build (a + b + c ...,
+ * a, b, c, a[1][2]...): the later passes walk them recursively, so a
+ * longer chain is an error instead of a stack overflow. main() makes the
+ * stack room for this height. */
+#define MAX_CHAIN_HEIGHT 20000
+
 /* Longest chain of anonymous members followed by a member lookup. */
 #define MAX_MEMBER_PATH 64
 
@@ -81,6 +87,7 @@ typedef struct ParseState {
     Map linked; /* name -> Obj, every identifier with linkage */
     Program *prog;
     int depth;
+    int chain; /* links of the chains being built; see MAX_CHAIN_HEIGHT */
     /* The function being defined. */
     Obj *fn;
     Obj *locals_tail;
@@ -108,6 +115,10 @@ const char *punct_spelling(int p);
 _Noreturn void error_expected(const char *what);
 void enter_depth(void);
 void leave_depth(void);
+/* One more link of a chain built by a loop; *n counts the caller's links,
+ * which chain_end() gives back. */
+void chain_link(int *n);
+void chain_end(int n);
 
 /* ---- parse.c: scopes ---- */
 

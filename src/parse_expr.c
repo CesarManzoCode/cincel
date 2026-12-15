@@ -861,7 +861,9 @@ Node *parse_assign(void)
 Node *parse_expr(void)
 {
     Node *n = parse_assign();
+    int links = 0;
     while (at_punct(P_COMMA)) {
+        chain_link(&links);
         check_complete_value(n);
         Token *t = next_tok();
         Node *r = rvalue(parse_assign());
@@ -871,6 +873,7 @@ Node *parse_expr(void)
         c->type = r->type;
         n = c;
     }
+    chain_end(links);
     return n;
 }
 
@@ -915,12 +918,16 @@ static int binary_prec(Token *t, NodeKind *kind)
 static Node *parse_binary(int min_prec)
 {
     Node *l = parse_cast();
+    int links = 0;
     for (;;) {
         NodeKind k;
         Token *t = peek(0);
         int prec = binary_prec(t, &k);
-        if (prec < min_prec)
+        if (prec < min_prec) {
+            chain_end(links);
             return l;
+        }
+        chain_link(&links);
         next_tok();
         enter_depth();
         Node *r = parse_binary(prec + 1);
@@ -1285,8 +1292,12 @@ static Node *parse_postfix_tail(Node *n)
 {
     if (!n)
         n = parse_primary();
+    int links = 0;
     for (;;) {
         Token *t = peek(0);
+        if (at_punct(P_LBRACKET) || at_punct(P_LPAREN) || at_punct(P_DOT) ||
+            at_punct(P_ARROW) || at_punct(P_INC) || at_punct(P_DEC))
+            chain_link(&links);
         if (accept_punct(P_LBRACKET)) {
             Node *i = parse_expr();
             expect_punct(P_RBRACKET);
@@ -1306,6 +1317,7 @@ static Node *parse_postfix_tail(Node *n)
         } else if (accept_punct(P_DEC)) {
             n = new_incdec(ND_POST_DEC, n, t);
         } else {
+            chain_end(links);
             return n;
         }
     }
@@ -1467,8 +1479,11 @@ static Node *parse_builtin(Keyword kw, Token *t)
 /* Builtins that name a libc function: a call to that function under the
  * builtin's name, with the prototype the libc gives it. Signature letters:
  * v void, i int, l long, L long long, z size_t, p void *, P const void *,
- * c char *, C const char *, and a final '.' for `...`; the first letter is
- * the result. */
+ * c char *, C const char *, f float, d double, D long double, F float *,
+ * G double *, H long double *, and a final '.' for `...`; the first letter
+ * is the result. Besides those of CONTRACT 2.6, the GNU spellings of other
+ * functions of the libc (and of libm, which the program links itself) that
+ * programs and gcc.c-torture call through __builtin_ are accepted. */
 typedef struct LibBuiltin {
     const char *name;
     const char *sig;
@@ -1482,6 +1497,30 @@ static const LibBuiltin lib_builtins[] = {
     {"strcpy", "ccC", 0}, {"printf", "iC.", 0}, {"puts", "iC", 0},
     {"putchar", "ii", 0}, {"malloc", "pz", 0}, {"free", "vp", 0},
     {"abs", "ii", 0}, {"labs", "ll", 0}, {"llabs", "LL", 0},
+    {"strncpy", "ccCz", 0}, {"stpcpy", "ccC", 0}, {"stpncpy", "ccCz", 0},
+    {"strcat", "ccC", 0}, {"strncat", "ccCz", 0}, {"strncmp", "iCCz", 0},
+    {"strcasecmp", "iCC", 0}, {"strncasecmp", "iCCz", 0}, {"strchr", "cCi", 0},
+    {"strrchr", "cCi", 0}, {"strstr", "cCC", 0}, {"strpbrk", "cCC", 0},
+    {"strspn", "zCC", 0}, {"strcspn", "zCC", 0}, {"strdup", "cC", 0},
+    {"strndup", "cCz", 0}, {"strnlen", "zCz", 0}, {"index", "cCi", 0},
+    {"rindex", "cCi", 0}, {"memchr", "pPiz", 0}, {"mempcpy", "ppPz", 0},
+    {"bzero", "vpz", 0}, {"bcopy", "vPpz", 0}, {"bcmp", "iPPz", 0},
+    {"sprintf", "icC.", 0}, {"snprintf", "iczC.", 0}, {"fprintf", "ipC.", 0},
+    {"fputs", "iCp", 0}, {"fputc", "iip", 0}, {"putc", "iip", 0},
+    {"fwrite", "zPzzp", 0}, {"calloc", "pzz", 0}, {"realloc", "ppz", 0},
+    {"_exit", "vi", 1}, {"_Exit", "vi", 1},
+    {"sqrt", "dd", 0}, {"sqrtf", "ff", 0}, {"sqrtl", "DD", 0},
+    {"ceil", "dd", 0}, {"ceilf", "ff", 0}, {"ceill", "DD", 0},
+    {"floor", "dd", 0}, {"floorf", "ff", 0}, {"floorl", "DD", 0},
+    {"trunc", "dd", 0}, {"truncf", "ff", 0}, {"truncl", "DD", 0},
+    {"round", "dd", 0}, {"roundf", "ff", 0}, {"roundl", "DD", 0},
+    {"pow", "ddd", 0}, {"powf", "fff", 0}, {"powl", "DDD", 0},
+    {"fmod", "ddd", 0}, {"fmodf", "fff", 0}, {"fmodl", "DDD", 0},
+    {"modf", "ddG", 0}, {"modff", "ffF", 0}, {"modfl", "DDH", 0},
+    {"ilogb", "id", 0}, {"ilogbf", "if", 0}, {"ilogbl", "iD", 0},
+    {"ldexp", "ddi", 0}, {"ldexpf", "ffi", 0}, {"ldexpl", "DDi", 0},
+    {"fmin", "ddd", 0}, {"fmax", "ddd", 0}, {"exp", "dd", 0}, {"log", "dd", 0},
+    {"sin", "dd", 0}, {"cos", "dd", 0},
 };
 
 static Type *sig_type(char c)
@@ -1495,6 +1534,12 @@ static Type *sig_type(char c)
     case 'p': return pointer_to(ty_void);
     case 'P': return pointer_to(type_qualified(ty_void, Q_CONST));
     case 'c': return pointer_to(ty_char);
+    case 'f': return ty_float;
+    case 'd': return ty_double;
+    case 'D': return ty_ldouble;
+    case 'F': return pointer_to(ty_float);
+    case 'G': return pointer_to(ty_double);
+    case 'H': return pointer_to(ty_ldouble);
     default: return pointer_to(type_qualified(ty_char, Q_CONST));
     }
 }
@@ -1506,7 +1551,7 @@ static Obj *lib_builtin(Token *t, const LibBuiltin *b)
     Obj *e = map_get(&ps.linked, t->text, t->len);
     if (e)
         return e;
-    Type **params = arena_alloc(&tu_arena, sizeof(Type *) * 4);
+    Type **params = arena_alloc(&tu_arena, sizeof(Type *) * (strlen(b->sig) + 1));
     int n = 0, variadic = 0;
     for (const char *s = b->sig + 1; *s; s++) {
         if (*s == '.')
@@ -1530,8 +1575,12 @@ static Obj *lib_builtin(Token *t, const LibBuiltin *b)
 /* Forms of the builtins computed in place. */
 enum {
     F_EXPECT, F_TRAP, F_ASSUME_ALIGNED, F_PREFETCH, F_OBJECT_SIZE, F_INF, F_NAN,
-    F_INT, F_FLOAT, F_COPYSIGN, F_CLASS, F_OVERFLOW
+    F_INT, F_FLOAT, F_COPYSIGN, F_CLASS, F_OVERFLOW, F_OVERFLOW_P, F_COMPARE, F_PARITY,
+    F_CLRSB, F_CLASSIFY
 };
+
+/* Comparisons of <math.h> as builtins (C11 7.12.14), in F_COMPARE's op. */
+enum { CMP_GT, CMP_GE, CMP_LT, CMP_LE, CMP_LG, CMP_UNORD, CMP_EQSIG };
 
 typedef struct InlineBuiltin {
     const char *name;
@@ -1576,6 +1625,18 @@ static const InlineBuiltin inline_builtins[] = {
     {"add_overflow", F_OVERFLOW, BI_ADD_OVERFLOW, NULL},
     {"sub_overflow", F_OVERFLOW, BI_SUB_OVERFLOW, NULL},
     {"mul_overflow", F_OVERFLOW, BI_MUL_OVERFLOW, NULL},
+    {"add_overflow_p", F_OVERFLOW_P, BI_ADD_OVERFLOW, NULL},
+    {"sub_overflow_p", F_OVERFLOW_P, BI_SUB_OVERFLOW, NULL},
+    {"mul_overflow_p", F_OVERFLOW_P, BI_MUL_OVERFLOW, NULL},
+    {"isgreater", F_COMPARE, CMP_GT, NULL}, {"isgreaterequal", F_COMPARE, CMP_GE, NULL},
+    {"isless", F_COMPARE, CMP_LT, NULL}, {"islessequal", F_COMPARE, CMP_LE, NULL},
+    {"islessgreater", F_COMPARE, CMP_LG, NULL}, {"isunordered", F_COMPARE, CMP_UNORD, NULL},
+    {"iseqsig", F_COMPARE, CMP_EQSIG, NULL},
+    {"parity", F_PARITY, BI_POPCOUNT, &ty_uint}, {"parityl", F_PARITY, BI_POPCOUNT, &ty_ulong},
+    {"parityll", F_PARITY, BI_POPCOUNT, &ty_ullong},
+    {"clrsb", F_CLRSB, BI_CLZ, &ty_int}, {"clrsbl", F_CLRSB, BI_CLZ, &ty_long},
+    {"clrsbll", F_CLRSB, BI_CLZ, &ty_llong},
+    {"classify_type", F_CLASSIFY, 0, NULL},
 };
 
 static Node *builtin_node(int op, Type *t, Token *tok, Node *args)
@@ -1685,6 +1746,70 @@ static int64_t fold_bits(int op, int64_t v, Type *t)
         while (!(u & ((uint64_t)1 << r)))
             r++;
         return r + 1;
+    }
+}
+
+/* `e` saved in a fresh local: returns a use of the local and sets *set to
+ * the assignment that must run first, so that a builtin which uses an
+ * argument twice evaluates it once. Outside a function (a constant
+ * context) `e` itself is returned and *set is NULL. */
+static Node *temp_of(Node *e, Node **set)
+{
+    e = rvalue(e);
+    if (!ps.fn) {
+        *set = NULL;
+        return e;
+    }
+    Obj *o = arena_alloc(&tu_arena, sizeof *o);
+    o->kind = OBJ_VAR;
+    o->tok = e->tok;
+    o->type = type_unqualified(e->type);
+    o->is_defined = 1;
+    o->is_local = 1;
+    add_local(o);
+    Node *a = new_node(ND_ASSIGN, e->tok);
+    a->lhs = new_var_node(o, e->tok);
+    a->rhs = e;
+    a->type = o->type;
+    *set = a;
+    return new_var_node(o, e->tok);
+}
+
+/* `value` after `set` (if any). */
+static Node *after(Node *set, Node *value)
+{
+    if (!set)
+        return value;
+    Node *n = new_node(ND_COMMA, set->tok);
+    n->lhs = set;
+    n->rhs = value;
+    n->type = value->type;
+    return n;
+}
+
+static Type *unsigned_of(Type *t)
+{
+    switch (t->kind) {
+    case TY_INT: return ty_uint;
+    case TY_LONG: return ty_ulong;
+    case TY_LLONG: return ty_ullong;
+    default: return t;
+    }
+}
+
+/* __builtin_classify_type: GCC's type classes of the argument's type
+ * after the usual conversions of arrays and functions to pointers. */
+static int type_class(Type *t)
+{
+    switch (t->kind) {
+    case TY_VOID: return 0;
+    case TY_BOOL: return 4;
+    case TY_ENUM: return 3;
+    case TY_PTR: case TY_ARRAY: case TY_FUNC: return 5;
+    case TY_FLOAT: case TY_DOUBLE: case TY_LDOUBLE: return 8;
+    case TY_STRUCT: return 12;
+    case TY_UNION: return 13;
+    default: return 1;
     }
 }
 
@@ -1801,6 +1926,96 @@ static Node *parse_inline_builtin(Token *t, const InlineBuiltin *b)
         } else {
             n = builtin_node(b->op, ty_int, t, e);
         }
+        break;
+    }
+    case F_OVERFLOW_P: {
+        /* (a, b, c): whether a op b overflows the type of c, which is not
+         * evaluated; computed as F_OVERFLOW into a temporary of that type. */
+        Node *a = rvalue(parse_assign());
+        expect_punct(P_COMMA);
+        Node *c = rvalue(parse_assign());
+        expect_punct(P_COMMA);
+        Node *r = rvalue(parse_assign());
+        if (!type_is_integer(a->type) || !type_is_integer(c->type) ||
+            !type_is_integer(r->type))
+            error_tok(t, "operands of '%s' are not integers", t->text);
+        Type *rt = type_unqualified(r->type);
+        if (rt->kind == TY_BOOL || rt->kind == TY_ENUM)
+            error_tok(r->tok, "third argument of '%s' has boolean or enumerated type", t->text);
+        if (!ps.fn)
+            error_tok(t, "'%s' outside a function is not supported", t->text);
+        Node *set;
+        Node *tmp = temp_of(new_int(0, rt, t), &set);
+        Node *addr = new_node(ND_ADDR, t);
+        addr->lhs = tmp;
+        addr->type = pointer_to(rt);
+        a->next = c;
+        c->next = addr;
+        n = after(set, builtin_node(b->op, ty_bool, t, a));
+        break;
+    }
+    case F_COMPARE: {
+        Node *x = rvalue(parse_assign());
+        expect_punct(P_COMMA);
+        Node *y = rvalue(parse_assign());
+        if (!type_is_arith(x->type) || !type_is_arith(y->type) ||
+            (!type_is_float(x->type) && !type_is_float(y->type)))
+            error_tok(t, "non-floating-point arguments in call to '%s'", t->text);
+        if (b->op == CMP_LG || b->op == CMP_UNORD) {
+            Node *sx, *sy;
+            Node *vx = temp_of(x, &sx), *vy = temp_of(y, &sy);
+            Node *c = b->op == CMP_LG
+                          ? new_binary(ND_LOGOR, new_binary(ND_LT, vx, vy, t),
+                                       new_binary(ND_GT, vx, vy, t), t)
+                          : new_binary(ND_LOGOR, new_binary(ND_NE, vx, vx, t),
+                                       new_binary(ND_NE, vy, vy, t), t);
+            n = after(sx, after(sy, c));
+        } else {
+            NodeKind k = b->op == CMP_GT   ? ND_GT
+                         : b->op == CMP_GE ? ND_GE
+                         : b->op == CMP_LT ? ND_LT
+                         : b->op == CMP_LE ? ND_LE
+                                           : ND_EQ;
+            n = new_binary(k, x, y, t);
+        }
+        break;
+    }
+    case F_PARITY: {
+        Node *e = builtin_arg(*b->type, t);
+        int64_t v;
+        if (eval_int_const(e, &v))
+            n = new_int(fold_bits(BI_POPCOUNT, v, *b->type) & 1, ty_int, t);
+        else
+            n = new_binary(ND_BITAND, builtin_node(BI_POPCOUNT, ty_int, t, e),
+                           new_int(1, ty_int, t), t);
+        break;
+    }
+    case F_CLRSB: {
+        /* Redundant sign bits: y = x ^ (x >> (w - 1)) clears the copies of
+         * the sign, and clz((y << 1) | 1) counts them less one (w - 1 for
+         * y == 0). */
+        Type *st = *b->type, *ut = unsigned_of(st);
+        int w = (int)type_size(st) * 8;
+        Node *e = builtin_arg(st, t);
+        int64_t v;
+        if (eval_int_const(e, &v)) {
+            uint64_t y = (uint64_t)(v ^ (v < 0 ? -1 : 0));
+            uint64_t z = (y << 1) | 1;
+            n = new_int(fold_bits(BI_CLZ, (int64_t)z, ut), ty_int, t);
+            break;
+        }
+        Node *set;
+        Node *x = temp_of(e, &set);
+        Node *y = new_binary(ND_BITXOR, x, new_binary(ND_SHR, x, new_int(w - 1, ty_int, t), t), t);
+        Node *z = new_binary(ND_BITOR, new_binary(ND_SHL, new_cast(y, ut), new_int(1, ty_int, t), t),
+                             new_int(1, ut, t), t);
+        n = after(set, builtin_node(BI_CLZ, ty_int, t, new_cast(z, ut)));
+        break;
+    }
+    case F_CLASSIFY: {
+        /* The argument is not evaluated. */
+        Node *e = rvalue(parse_assign());
+        n = new_int(type_class(e->type), ty_int, t);
         break;
     }
     default: { /* F_OVERFLOW: (a, b, &result), a and b of any integer types */

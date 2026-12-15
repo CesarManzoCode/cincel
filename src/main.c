@@ -4,6 +4,7 @@
 
 #include <errno.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -66,6 +67,15 @@ static unsigned tmp_counter;
 /* Output being written by the current step; removed if cincel exits before
  * the step finishes. */
 static const char *pending_output;
+/* Heap strings the driver builds and uses until exit; kept here so that
+ * they stay reachable (a leak checker sees no lost memory). */
+static StrVec kept;
+
+static const char *keep(char *s)
+{
+    vec_push(&kept, s);
+    return s;
+}
 
 static void cleanup(void)
 {
@@ -430,16 +440,16 @@ static void dependency_names(const char *input, const char *out, CompileJob *job
     if (mode == MODE_OBJECT && out)
         job->dep_target = out;
     else
-        job->dep_target = format("%s.o", s);
+        job->dep_target = keep(format("%s.o", s));
 
     if (opt.dep_file)
         job->dep_file = opt.dep_file;
     else if (opt.dep_mode == DEP_ONLY_ALL || opt.dep_mode == DEP_ONLY_USER)
         job->dep_file = output && strcmp(output, "-") != 0 ? output : NULL;
     else if (output && strcmp(output, "-") != 0 && mode != MODE_LINK)
-        job->dep_file = replace_extension(output, ".d");
+        job->dep_file = keep(replace_extension(output, ".d"));
     else
-        job->dep_file = format("%s.d", s);
+        job->dep_file = keep(format("%s.d", s));
     free(s);
 }
 
@@ -483,13 +493,13 @@ static const char *find_startup_file(const char *name)
     for (size_t i = 0; i < lib_dirs.len; i++) {
         char *p = format("%s/%s", lib_dirs.data[i], name);
         if (is_regular_file(p))
-            return p;
+            return keep(p);
         free(p);
     }
     for (size_t i = 0; system_lib_dirs[i]; i++) {
         char *p = format("%s/%s", system_lib_dirs[i], name);
         if (is_regular_file(p))
-            return p;
+            return keep(p);
         free(p);
     }
     fatal("cannot find '%s' in the library search path", name);
@@ -517,10 +527,10 @@ static void link_objects(const StrVec *inputs)
         vec_push(&args, "-export-dynamic");
     vec_push(&args, "-nostdlib");
     for (size_t i = 0; i < lib_dirs.len; i++)
-        vec_push(&args, format("-L%s", lib_dirs.data[i]));
+        vec_push(&args, keep(format("-L%s", lib_dirs.data[i])));
     for (size_t i = 0; system_lib_dirs[i]; i++)
         if (is_directory(system_lib_dirs[i]))
-            vec_push(&args, format("-L%s", system_lib_dirs[i]));
+            vec_push(&args, keep(format("-L%s", system_lib_dirs[i])));
     vec_push(&args, "-o");
     vec_push(&args, out);
     if (link_kind == LINK_EXEC)
@@ -575,7 +585,7 @@ static void process_file(const Item *it, StrVec *link_inputs)
 
     case MODE_ASSEMBLY:
         if (it->lang == LANG_C || it->lang == LANG_CPP_OUTPUT) {
-            const char *out = output ? output : format("%s.s", s);
+            const char *out = output ? output : keep(format("%s.s", s));
             run_compiler(in, it->lang, STAGE_ASSEMBLY, is_stdout(out) ? NULL : out, out);
         } else {
             warning("%s: input file unused because compilation is not done", in);
@@ -587,7 +597,7 @@ static void process_file(const Item *it, StrVec *link_inputs)
             warning("%s: linker input file unused because linking is not done", in);
             break;
         }
-        const char *out = output ? output : format("%s.o", s);
+        const char *out = output ? output : keep(format("%s.o", s));
         if (it->lang == LANG_ASM) {
             assemble(in, out);
         } else {
@@ -619,8 +629,30 @@ static void process_file(const Item *it, StrVec *link_inputs)
     free(s);
 }
 
+/* The passes after the parser walk expression trees recursively; their
+ * height is bounded (MAX_PARSE_DEPTH, MAX_CHAIN_HEIGHT in parse.h) and this
+ * is the stack those bounds are measured against. The main thread's stack
+ * grows on demand up to the soft limit, so raising it here is enough. */
+#define STACK_BYTES ((rlim_t)256 << 20)
+
+static void raise_stack_limit(void)
+{
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_STACK, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY ||
+        rl.rlim_cur >= STACK_BYTES)
+        return;
+    rlim_t want = STACK_BYTES;
+    if (rl.rlim_max != RLIM_INFINITY && rl.rlim_max < want)
+        want = rl.rlim_max;
+    if (want > rl.rlim_cur) {
+        rl.rlim_cur = want;
+        setrlimit(RLIMIT_STACK, &rl);
+    }
+}
+
 int main(int argc, char **argv)
 {
+    raise_stack_limit();
     atexit(cleanup);
     opt.std = STD_GNU11;
     parse_args(argc, argv);
