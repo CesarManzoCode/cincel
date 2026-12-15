@@ -1,7 +1,7 @@
 /* Variably modified types (C11 6.7.6.2): the size expression stays in the
  * type and is evaluated at run time. */
 
-void use(void *);
+void use(void *p) { (void)p; }
 
 void vla(int n)
 {

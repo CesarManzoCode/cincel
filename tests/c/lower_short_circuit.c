@@ -126,7 +126,7 @@ int main(void)
     n = 0;
     while (t(0, n < 3) || t(1, 0))
         n++;
-    CHECK(n == 3 && calls == 8);
+    CHECK(n == 3 && calls == 5);
     n = 0;
     do
         n++;

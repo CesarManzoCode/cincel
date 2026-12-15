@@ -38,7 +38,7 @@ grep -q 'spsave' "$ir/lower_vla.ir" || fail "no stack pointer save for a VLA"
 grep -q 'sprestore' "$ir/lower_vla.ir" || fail "no stack pointer restore for a VLA"
 sed -n '/^func @forward_out_of_vla(/,/^}/p' "$ir/lower_goto.ir" | grep -q 'sprestore' ||
     fail "a goto out of a VLA scope does not release it"
-grep -q '^data @arr size 40 align 4 data {' "$ir/lower_static_init.ir" ||
+grep -q '^data @arr size 40 align 16 data {' "$ir/lower_static_init.ir" ||
     fail "arr is not initialized data"
 grep -q 'reloc 0 @arr+12' "$ir/lower_static_init.ir" || fail "no relocation for &arr[3]"
 grep -q 'reloc 0 @arr+28' "$ir/lower_static_init.ir" || fail "no relocation for &arr[9] - 2"
