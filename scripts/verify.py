@@ -30,6 +30,9 @@ STEPS = [
     ("independence", ["sh", "scripts/independence.sh"]),
     ("torture-execute", [sys.executable, "scripts/torture.py", "execute"]),
     ("torture-compile", [sys.executable, "scripts/torture.py", "compile"]),
+    ("lua", ["sh", "scripts/lua.sh"]),
+    ("zlib", ["sh", "scripts/zlib.sh"]),
+    ("projects", [sys.executable, "scripts/projects.py"]),
     ("determinism", ["sh", "scripts/determinism.sh"]),
     ("sanitize", ["sh", "scripts/sanitize.sh"]),
 ]

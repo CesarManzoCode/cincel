@@ -36,8 +36,10 @@
  * (@TPOFF) for those defined in this unit, which is valid in executables.
  *
  * The frame is addressed from %rbp: frame objects (IR slots and the ones
- * the selector adds), then the spill slots, then the saved callee-saved
- * registers, rounded to 16 bytes, so %rsp stays aligned at every call.
+ * the selector adds), then the spill slots (shared by virtual registers
+ * whose lives do not overlap; see assign_spill_slots), then the saved
+ * callee-saved registers, rounded to 16 bytes, so %rsp stays aligned at
+ * every call.
  * Slots aligned beyond 16 bytes live in an area whose aligned start is
  * computed once at entry. */
 #include "mir.h"
@@ -1712,6 +1714,120 @@ void x86_spill_all(MFunc *mf)
 
 /* ---- frame ---- */
 
+/* Spill slots, shared by virtual registers whose lives do not overlap, so
+ * that a function with many temporaries (an interpreter loop such as Lua's
+ * luaV_execute) keeps a frame small enough for deep C recursion.
+ *
+ * A virtual register referenced in one block only, whose first reference
+ * there writes it without reading it, is dead outside that block: it lives
+ * from that reference to its last one, takes a free slot of its size at the
+ * first and frees it after the last. Any other one (referenced in several
+ * blocks, or read before it is written, as around a loop back to its own
+ * block) gets a slot of its own. Two registers of one instruction never
+ * share a slot, since frees happen after the instruction. Slots are
+ * numbered in order of first reference, so the layout depends only on the
+ * MIR. */
+typedef struct SpillSlots {
+    int *slot_of;   /* per virtual register: its slot, or -1 if never referenced */
+    int *slot_size; /* per slot: 8 or 16 bytes */
+    int nslots;
+} SpillSlots;
+
+/* The virtual register whose spill slot operand `o` is, or 0. */
+static int spill_vreg(const MOperand *o)
+{
+    return o->kind == MO_MEM && o->base_kind == MB_SPILL ? o->base : 0;
+}
+
+/* Whether `name` is a function that may return twice (setjmp and its
+ * relatives, with or without leading underscores: _setjmp, __sigsetjmp). */
+static int returns_twice(const char *name)
+{
+    static const char *const names[] = {"setjmp", "sigsetjmp", "savectx", "vfork", "getcontext"};
+    while (*name == '_')
+        name++;
+    for (size_t k = 0; k < sizeof names / sizeof names[0]; k++)
+        if (strcmp(name, names[k]) == 0)
+            return 1;
+    return 0;
+}
+
+/* A function that calls one of them keeps a slot per virtual register: a
+ * temporary live across the call (as in `a[i] = setjmp(env)`, which C11
+ * leaves undefined but programs write) must still hold its value when the
+ * call returns the second time, after later code of the block ran. */
+static int calls_returns_twice(MFunc *mf)
+{
+    for (MBlock *b = mf->blocks; b; b = b->next)
+        for (MInst *i = b->first; i; i = i->next)
+            if (i->op == M_CALL && i->sym && returns_twice(i->sym))
+                return 1;
+    return 0;
+}
+
+static SpillSlots assign_spill_slots(MFunc *mf)
+{
+    size_t n = (size_t)mf->nvregs + 1;
+    MBlock **home = arena_alloc(&fn_arena, sizeof(MBlock *) * n);
+    MInst **last = arena_alloc(&fn_arena, sizeof(MInst *) * n);
+    unsigned char *local = arena_alloc(&fn_arena, n);
+    int share = !calls_returns_twice(mf);
+    for (MBlock *b = mf->blocks; b; b = b->next) {
+        for (MInst *i = b->first; i; i = i->next) {
+            for (int pos = 0; pos < 2; pos++) {
+                int v = spill_vreg(&i->ops[pos]);
+                if (!v)
+                    continue;
+                if (!home[v]) {
+                    int use, def;
+                    operand_roles(i, pos, &use, &def);
+                    home[v] = b;
+                    local[v] = share && def && !use;
+                } else if (home[v] != b) {
+                    local[v] = 0;
+                }
+                last[v] = i;
+            }
+        }
+    }
+
+    SpillSlots sp;
+    sp.slot_of = arena_alloc(&fn_arena, sizeof(int) * n);
+    sp.slot_size = arena_alloc(&fn_arena, sizeof(int) * n);
+    sp.nslots = 0;
+    for (size_t v = 0; v < n; v++)
+        sp.slot_of[v] = -1;
+    /* Free slots of 8 and of 16 bytes, used last in first out. */
+    int *free_slots[2] = {arena_alloc(&fn_arena, sizeof(int) * n),
+                          arena_alloc(&fn_arena, sizeof(int) * n)};
+    int nfree[2] = {0, 0};
+    for (MBlock *b = mf->blocks; b; b = b->next) {
+        for (MInst *i = b->first; i; i = i->next) {
+            for (int pos = 0; pos < 2; pos++) {
+                int v = spill_vreg(&i->ops[pos]);
+                if (!v || sp.slot_of[v] >= 0)
+                    continue;
+                int big = mf->vreg_size[v] > 8;
+                if (local[v] && nfree[big] > 0) {
+                    sp.slot_of[v] = free_slots[big][--nfree[big]];
+                } else {
+                    sp.slot_size[sp.nslots] = big ? 16 : 8;
+                    sp.slot_of[v] = sp.nslots++;
+                }
+            }
+            for (int pos = 0; pos < 2; pos++) {
+                int v = spill_vreg(&i->ops[pos]);
+                if (v && local[v] && last[v] == i) {
+                    int big = mf->vreg_size[v] > 8;
+                    free_slots[big][nfree[big]++] = sp.slot_of[v];
+                    last[v] = NULL; /* freed once, even if both operands name it */
+                }
+            }
+        }
+    }
+    return sp;
+}
+
 void x86_layout_frame(MFunc *mf)
 {
     int64_t off = 0;
@@ -1727,15 +1843,18 @@ void x86_layout_frame(MFunc *mf)
         off = (off + o->size + align - 1) / align * align;
         o->offset = -off;
     }
-    /* 8 bytes per virtual register; 16, aligned to 16, for an x87 home. */
-    mf->spill_off = arena_alloc(&fn_arena, sizeof(int64_t) * (size_t)(mf->nvregs + 1));
-    for (int v = 1; v < mf->nvregs; v++) {
-        if (!mf->vreg_size[v])
-            continue;
-        int64_t size = mf->vreg_size[v] > 8 ? 16 : 8;
+    /* 8 bytes per spill slot; 16, aligned to 16, for an x87 home. */
+    SpillSlots sp = assign_spill_slots(mf);
+    int64_t *slot_off = arena_alloc(&fn_arena, sizeof(int64_t) * (size_t)(sp.nslots + 1));
+    for (int s = 0; s < sp.nslots; s++) {
+        int64_t size = sp.slot_size[s];
         off = (off + size + size - 1) / size * size;
-        mf->spill_off[v] = -off;
+        slot_off[s] = -off;
     }
+    mf->spill_off = arena_alloc(&fn_arena, sizeof(int64_t) * (size_t)(mf->nvregs + 1));
+    for (int v = 1; v < mf->nvregs; v++)
+        if (sp.slot_of[v] >= 0)
+            mf->spill_off[v] = slot_off[sp.slot_of[v]];
     for (int r = 0; r < R_NUM; r++) {
         if (!(mf->saved_regs & REG_BIT(r)))
             continue;

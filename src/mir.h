@@ -189,7 +189,8 @@ typedef struct MFunc {
     MFrameObj *frame; /* IR slots first, by slot id */
     int nframe;
     int frame_cap;
-    int64_t *spill_off; /* per virtual register, from %rbp; set by x86_spill_all */
+    int64_t *spill_off; /* per virtual register, from %rbp; set by x86_layout_frame,
+                         * shared by registers whose lives do not overlap */
     int64_t frame_size;   /* bytes below %rbp, a multiple of 16 */
     unsigned saved_regs;  /* callee-saved registers the body uses */
     int64_t saved_off[R_NUM]; /* where the prologue saves them, from %rbp */
