@@ -57,6 +57,10 @@ Fuente única de lo que cincel no hace o no demuestra. Ningún otro archivo repi
 - `scripts/sanitize.sh` dirige los informes de los sanitizadores a `build/verify/sanitize/` (`log_path`) además de buscar en la salida de error, y su corrida de c-testsuite reescribe `build/verify/c-testsuite.tap` y `build/c-testsuite/` con los resultados del binario sanitizado.
 - SQLite se prueba en el modo `veryquick` de `testrunner.tcl`, no en `full` ni `all`.
 - Los proyectos con libtool se construyen con `--disable-shared`.
+- libtool no reconoce a cincel: además de dejar vacías sus banderas de PIC, deja vacío el prefijo con que pasa opciones al enlazador (`wl`), así que una opción como `--export-dynamic` o `-rpath` le llegaría a cincel sin `-Wl,` y sería un error. Con `--disable-shared`, los proyectos de la sección 7 no la pasan.
+- El `configure` de zlib, para un compilador cuyo `-v` no nombra a gcc ni a clang, toma su rama genérica y enlaza `libz.so` con la orden literal `cc -shared`, que es el gcc del sistema. `scripts/zlib.sh` le pasa a `configure` la variable `LDSHARED` (que `configure` lee del entorno) para que ese enlace también lo haga cincel, con el `soname` y el `--version-script` de la rama de Linux de zlib. La orden de la sección 6 del contrato, sin esa variable, enlaza la biblioteca compartida con gcc.
+- libpng se enlaza con la zlib instalada en el sistema (`-lz`), no con una construida por cincel.
+- `-Werror` se acepta y se ignora como las demás `-W...`: las pruebas de `configure` que detectan un aviso compilando con `-Werror` (por ejemplo, la de visibilidad de pcre2, que espera que `#warning` falle) concluyen que no hay aviso y toman su camino conservador.
 - La compilación doble diversa necesita clang y tcc instalados; sin ellos, esa variante no se comprueba.
 - La comparación no incluye cproc, chibicc, slimcc, Kefir ni CCC.
 - La propuesta del runner a c-testsuite y la solicitud de inclusión en Compiler Explorer dependen de terceros y no se comprueban con ningún comando.
