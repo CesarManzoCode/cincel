@@ -680,8 +680,16 @@ Program *parse_program(const Options *opt)
     ps.file_scope = ps.scope;
 
     while (peek(0)->kind != TK_EOF) {
-        if (at_punct(P_SEMI))
-            error_tok(peek(0), "ISO C does not allow extra ';' outside of a function");
+        if (at_punct(P_SEMI)) {
+            /* A syntax error (C11 6.9p1); with -fpermissive only a warning,
+             * for code such as SQLite's `SQLITE_EXTENSION_INIT1;`, whose
+             * macro expands to nothing when the extension is built in. */
+            if (!ps.opt->permissive)
+                error_tok(peek(0), "ISO C does not allow extra ';' outside of a function");
+            warning_tok(peek(0), "ISO C does not allow extra ';' outside of a function");
+            next_tok();
+            continue;
+        }
         if (!at_declaration() && !(peek(0)->kind == TK_IDENT && peek_kw(0) == KW_NONE))
             error_tok(peek(0), "expected declaration before '%s'", peek(0)->text);
         parse_declaration(NULL);

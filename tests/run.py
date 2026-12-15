@@ -2,7 +2,8 @@
 """Runs cincel's own tests (vault/CONTRACT.md, section 3).
 
 - tests/c/*.c: compiled with -O0 and -O1; the program must exit 0 and, if
-  tests/c/x.expected exists, print exactly its contents.
+  tests/c/x.expected exists, print exactly its contents. If tests/c/x.flags
+  exists, its words are extra options for cincel (for example -fpermissive).
 - tests/err/*.c: compiled with -O0 and -O1; cincel must exit 1 and leave no
   output file.
 - tests/driver/*.sh: run with `sh`, with CINCEL in the environment; must exit 0.
@@ -60,11 +61,12 @@ class Runner:
             return None, b"", str(e).encode()
         return p.returncode, p.stdout, p.stderr
 
-    def compile_and_run(self, src, opt, expected):
+    def compile_and_run(self, src, opt, expected, flags=()):
         """Returns None on success or a description of the failure."""
         d = self.fresh_dir()
         exe = os.path.join(d, "a.out")
-        code, _, err = self.run([self.cincel, opt, src, "-o", exe], d, COMPILE_TIMEOUT)
+        code, _, err = self.run([self.cincel, opt] + list(flags) + [src, "-o", exe], d,
+                                COMPILE_TIMEOUT)
         if code != 0:
             return "cincel exited with %s: %s" % (describe(code), tail(err))
         code, out, err = self.run([exe], d, RUN_TIMEOUT)
@@ -126,6 +128,15 @@ def read_expected(path):
         return None
 
 
+def read_flags(path):
+    """Extra cincel options of a tests/c program: the words of x.flags."""
+    try:
+        with open(path) as f:
+            return f.read().split()
+    except FileNotFoundError:
+        return []
+
+
 def main():
     ap = argparse.ArgumentParser(description="Runs cincel's own tests.")
     ap.add_argument("--cincel", default=os.path.join(ROOT, "build", "cincel"),
@@ -143,9 +154,10 @@ def main():
 
         for src in sources("c", ".c"):
             expected = read_expected(src[:-2] + ".expected")
+            flags = read_flags(src[:-2] + ".flags")
             for opt in OPT_LEVELS:
                 r.result("%s %s" % (os.path.relpath(src, ROOT), opt),
-                         r.compile_and_run(src, opt, expected))
+                         r.compile_and_run(src, opt, expected, flags))
 
         for src in sources("err", ".c"):
             for opt in OPT_LEVELS:

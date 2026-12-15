@@ -50,7 +50,12 @@ def stamp_path(entry):
 def stamp_value(entry):
     if entry["kind"] == "git":
         return "git " + entry["commit"]
-    return "sha256 " + entry["sha256"] + " " + ",".join(entry.get("extract", []))
+    value = "sha256 " + entry["sha256"] + " " + ",".join(entry.get("extract", []))
+    # Zip trees extracted before their permission bits were kept are
+    # extracted again (from .cache/dl, without network).
+    if entry["url"].endswith(".zip"):
+        value += " modes"
+    return value
 
 
 def is_done(entry):
@@ -143,6 +148,13 @@ def extract_zip(path, dest, prefixes):
             if wanted(n, prefixes):
                 names.append(n)
         zf.extractall(dest, members=names)
+        # zipfile drops the permission bits; SQLite's configure and
+        # autosetup scripts must stay executable. Only the bits recorded by
+        # a Unix archiver are applied, and never set-id or sticky bits.
+        for info in zf.infolist():
+            mode = (info.external_attr >> 16) & 0o777
+            if info.filename in names and info.create_system == 3 and mode and not info.is_dir():
+                os.chmod(os.path.join(dest, info.filename), mode)
 
 
 def fetch_archive(entry):
