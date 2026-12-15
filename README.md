@@ -9,9 +9,19 @@ Lo que cincel no demuestra está en [LIMITATIONS.md](LIMITATIONS.md). El contrat
 | Fase | Contenido | Estado |
 | --- | --- | --- |
 | K0 | Fundación: contrato, investigación, plan | cerrada |
-| K1 | Compilador de punta a punta (-O0), c-testsuite, writing-a-c-compiler-tests 1–18 | pendiente |
+| K1 | Compilador de punta a punta (-O0), c-testsuite, writing-a-c-compiler-tests 1–18 | Cerrada |
 | K2 | Programas reales, torture, auto-compilación, determinismo | pendiente |
 | K3 | Optimizador, Csmith y YARPGen, medición y publicación | pendiente |
+
+### Resultados de K1
+
+Medidos en la verificación del cierre de K1 (registro en `vault/private/evidence/k1-acceptance.log`); todavía no son las cifras de `results/`, que se publican al cerrar K3:
+
+- pruebas propias (`make check`, con `-pedantic -Wall -Wextra -Werror`): 998 aprobadas, 0 fallas, de 998;
+- writing-a-c-compiler-tests, capítulos 1 a 18 con `--extra-credit`: 0 fallas;
+- programas `invalid_*`: `INVALID total=692 ok=692`;
+- c-testsuite: al menos 213 de 220 aprobadas; las otras siete se omiten con motivo en `scripts/c-testsuite/cincel.skip` (ver [LIMITATIONS.md](LIMITATIONS.md));
+- independencia: `ldd` lista solo libc y su cargador, y cincel ejecuta solo `as` y `ld`.
 
 ## Herramientas externas que usa la cadena
 
