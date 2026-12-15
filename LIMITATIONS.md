@@ -22,6 +22,8 @@ Fuente única de lo que cincel no hace o no demuestra. Ningún otro archivo repi
 - Las llamadas a una función llamada `alloca` o `__builtin_alloca` con un argumento se compilan como reserva de pila en el marco, aunque el programa defina su propia función con ese nombre.
 - Una etiqueta `case` o `default` dentro de una expresión-sentencia `({ ... })` del cuerpo de un `switch` no se admite (error interno).
 - En datos estáticos, un NaN de `long double` se escribe como el NaN silencioso canónico: se pierden su signo y su carga útil.
+- Una cadena de más de 20000 operaciones encadenadas en una expresión (`a + b + c ...`, operandos de coma, accesos `->`, subíndices o llamadas seguidas; `MAX_CHAIN_HEIGHT` en `src/parse.h`) es un error, igual que un anidamiento de más de 512 niveles (`MAX_PARSE_DEPTH`), que incluye las etiquetas seguidas: un `switch` con más de 512 etiquetas `case` en fila sobre una misma sentencia no compila, aunque C11 pide admitir al menos 1023 por `switch`. Al arrancar, cincel sube el límite blando de pila a 256 MiB (o al duro, si es menor) para esas cotas.
+- Los builtins de la forma `__builtin_<función>` para funciones de la libc y de libm fuera de la lista de la sección 2.6 (por ejemplo `strchr`, `sprintf`, `pow`) se compilan como llamada a la función; el programa enlaza `-lm` para los de libm. No existen `__builtin_*_chk`, `__builtin_va_arg_pack`, `__builtin_stack_save` ni `__builtin_stack_restore`. `__builtin_add_overflow_p` y sus variantes no se admiten fuera de una función.
 
 ## Preprocesador
 
@@ -51,6 +53,8 @@ Fuente única de lo que cincel no hace o no demuestra. Ningún otro archivo repi
 - En c-testsuite, siete pruebas (00095, 00144, 00170, 00209, 00210, 00213 y 00216) usan construcciones que C11 prohíbe por restricción o por sintaxis y que gcc acepta como extensión. cincel las rechaza, como pide la sección 2.5 del contrato, y esas pruebas van en `cincel.skip` con su motivo. El umbral original de la sección 7 (215 de 220) era inviable con esa regla; el contrato lo bajó a 213 de 220, el máximo alcanzable.
 - cincel no evalúa en compilación las funciones de `<math.h>`, como hace gcc con `sin(2)`, y la glibc las tiene en `libm`. Por eso el runner de c-testsuite enlaza con `-lm` (prueba 00174), como admite la sección 6 del contrato.
 - La suite `gcc.c-torture/execute/ieee` no se corre; de `gcc.c-torture/execute` se omiten, con motivo publicado, las pruebas que usan extensiones fuera de alcance.
+- La clasificación de omisiones de `scripts/torture.py` lee el fuente con patrones, no con el analizador de cincel: una función anidada cuyo tipo de retorno es un `typedef` o que no está sangrada, y el atributo escrito `__mode__`, no se reconocen como construcciones fuera de alcance y esas pruebas cuentan como fallas. Los `dg-skip-if` se evalúan para `x86_64-pc-linux-gnu` con `-O1 -w`; un objetivo efectivo desconocido cuenta como no disponible (`target-specific`).
+- `scripts/sanitize.sh` dirige los informes de los sanitizadores a `build/verify/sanitize/` (`log_path`) además de buscar en la salida de error, y su corrida de c-testsuite reescribe `build/verify/c-testsuite.tap` y `build/c-testsuite/` con los resultados del binario sanitizado.
 - SQLite se prueba en el modo `veryquick` de `testrunner.tcl`, no en `full` ni `all`.
 - Los proyectos con libtool se construyen con `--disable-shared`.
 - La compilación doble diversa necesita clang y tcc instalados; sin ellos, esa variante no se comprueba.

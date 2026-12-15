@@ -176,6 +176,19 @@ void leave_depth(void)
     ps.depth--;
 }
 
+void chain_link(int *n)
+{
+    (*n)++;
+    if (++ps.chain > MAX_CHAIN_HEIGHT)
+        error_tok(peek(0), "expression too complex (more than %d chained operations)",
+                  MAX_CHAIN_HEIGHT);
+}
+
+void chain_end(int n)
+{
+    ps.chain -= n;
+}
+
 /* ---- scopes ---- */
 
 void push_scope(ScopeKind kind)
@@ -650,6 +663,11 @@ void parse_function_body(Obj *fn, Obj **params, int nparams)
 
 Program *parse_program(const Options *opt)
 {
+    /* Heap state of the previous translation unit of this run, if any. */
+    while (ps.scope)
+        pop_scope();
+    free(ps.toks);
+    free(ps.kws);
     memset(&ps, 0, sizeof ps);
     ps.opt = opt;
     ps.gnu = opt->std == STD_GNU89 || opt->std == STD_GNU99 || opt->std == STD_GNU11 ||

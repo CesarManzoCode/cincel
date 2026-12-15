@@ -287,7 +287,8 @@ static char *join_path(const char *dir, const char *name)
     return format("%s/%s", dir, name);
 }
 
-/* Directory part of a path: "" for the current directory. */
+/* Directory part of a path: "" for the current directory. Interned, so it
+ * lives for the whole run without an owner. */
 static const char *dir_of(const char *path)
 {
     const char *slash = strrchr(path, '/');
@@ -295,7 +296,15 @@ static const char *dir_of(const char *path)
         return "";
     if (slash == path)
         return "/";
-    return xstrndup(path, (size_t)(slash - path));
+    return intern(path, (size_t)(slash - path));
+}
+
+/* Interns a heap string made by format() and frees it. */
+static const char *intern_owned(char *s)
+{
+    const char *r = intern_cstr(s);
+    free(s);
+    return r;
 }
 
 static void build_search_chain(const Options *opt)
@@ -335,7 +344,7 @@ static int try_path(const char *dir, const char *name, int index, int system, Fo
     if (!dir) {
         if (!builtin_header(name, NULL))
             return 0;
-        fd->path = intern_cstr(format("%s/%s", BUILTIN_INCLUDE_DIR, name));
+        fd->path = intern_owned(format("%s/%s", BUILTIN_INCLUDE_DIR, name));
         fd->name = name;
         fd->key = fd->path;
         fd->builtin = 1;
@@ -349,9 +358,10 @@ static int try_path(const char *dir, const char *name, int index, int system, Fo
         free(path);
         return 0;
     }
-    fd->path = path;
+    fd->path = intern_owned(path);
     fd->name = name;
-    fd->key = format("%llu:%llu", (unsigned long long)st.st_dev, (unsigned long long)st.st_ino);
+    fd->key = intern_owned(format("%llu:%llu", (unsigned long long)st.st_dev,
+                                  (unsigned long long)st.st_ino));
     fd->builtin = 0;
     fd->index = index;
     fd->system = system;
@@ -2026,8 +2036,38 @@ static char *command_line_text(const Options *opt, size_t *len)
     return sb_take(&sb);
 }
 
+/* Frees the heap state of the previous translation unit (none on the first
+ * call), so that compiling several inputs in one run loses no memory. */
+static void pp_release(void)
+{
+    while (pp.file) {
+        PPFile *f = pp.file;
+        pp.file = f->parent;
+        lex_close(f->lx);
+        free(f);
+    }
+    for (size_t i = 0; i < pp.pushed.len; i++)
+        if (pp.pushed.entries[i].live) {
+            MacroStack *st = pp.pushed.entries[i].value;
+            vec_free(st);
+            free(st);
+        }
+    for (size_t i = 0; i < pp.files.len; i++)
+        if (pp.files.entries[i].live)
+            free(pp.files.entries[i].value);
+    map_free(&pp.macros);
+    map_free(&pp.pushed);
+    map_free(&pp.files);
+    map_free(&pp.dep_set);
+    vec_free(&pp.chain);
+    vec_free(&pp.conds);
+    vec_free(&pp.deps);
+    vec_free(&pp.main.stack);
+}
+
 void pp_begin(const Options *opt, const char *input, int asm_mode, FILE *out)
 {
+    pp_release();
     memset(&pp, 0, sizeof pp);
     pp.opt = opt;
     pp.asm_mode = asm_mode;
@@ -2071,8 +2111,8 @@ void pp_begin(const Options *opt, const char *input, int asm_mode, FILE *out)
     if (!is_stdin) {
         struct stat st;
         if (stat(input, &st) == 0)
-            f->info = file_info(format("%llu:%llu", (unsigned long long)st.st_dev,
-                                       (unsigned long long)st.st_ino));
+            f->info = file_info(intern_owned(format("%llu:%llu", (unsigned long long)st.st_dev,
+                                                    (unsigned long long)st.st_ino)));
         add_dep(input, 0);
         pp.main_dep = pp.deps.len == 1;
     }

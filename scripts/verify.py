@@ -28,6 +28,10 @@ STEPS = [
     ("wacc-18", ["sh", "scripts/wacc.sh", "18", "--extra-credit"]),
     ("invalid", [sys.executable, "scripts/invalid.py"]),
     ("independence", ["sh", "scripts/independence.sh"]),
+    ("torture-execute", [sys.executable, "scripts/torture.py", "execute"]),
+    ("torture-compile", [sys.executable, "scripts/torture.py", "compile"]),
+    ("determinism", ["sh", "scripts/determinism.sh"]),
+    ("sanitize", ["sh", "scripts/sanitize.sh"]),
 ]
 
 

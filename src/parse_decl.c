@@ -1133,9 +1133,19 @@ static void parse_declarator_ops(Declarator *d, DeclOpVec *out, DeclMode mode)
     leave_depth();
 }
 
+/* The operations end up in the unit arena, like the rest of the AST, so a
+ * Declarator never owns heap memory (nothing appends to d->ops later). */
 static void parse_declarator(Declarator *d, DeclMode mode)
 {
-    parse_declarator_ops(d, &d->ops, mode);
+    DeclOpVec ops = {0};
+    for (size_t i = 0; i < d->ops.len; i++)
+        vec_push(&ops, d->ops.data[i]);
+    parse_declarator_ops(d, &ops, mode);
+    d->ops.data = arena_alloc(&tu_arena, sizeof(DeclOp) * (ops.len + 1));
+    if (ops.len)
+        memcpy(d->ops.data, ops.data, sizeof(DeclOp) * ops.len);
+    d->ops.len = d->ops.cap = ops.len;
+    vec_free(&ops);
 }
 
 /* Qualifiers and static in [] belong only to the outermost array
