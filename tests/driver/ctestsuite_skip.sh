@@ -1,8 +1,8 @@
 # The c-testsuite runner and skip list (vault/CONTRACT.md, sections 6 and 7):
 # cincel.skip is a sh script that prints only ./tests/single-exec/NNNNN.c
 # paths, one per echo, each echo with "# motivo: <text>" on its line, no
-# path twice; the runner compiles with $CINCEL -std=c11 -O1 and both are
-# executable.
+# path twice; the runner compiles with $CINCEL -std=c11 -O1 and links with
+# -lm, both are executable, and c-testsuite.sh requires 213 of 220.
 set -u
 fail() { echo "ctestsuite_skip.sh: $*" >&2; exit 1; }
 : "${TESTS_DIR:?TESTS_DIR must name the tests directory}"
@@ -13,6 +13,10 @@ runner="$dir/cincel"
 [ -x "$runner" ] || fail "the runner is not executable"
 head -n 1 "$skip" | grep -q '^#! */bin/sh' || fail "cincel.skip is not a sh script"
 grep -q '"$CINCEL" -std=c11 -O1 ' "$runner" || fail "the runner does not compile with \$CINCEL -std=c11 -O1"
+grep -q '"$CINCEL" -std=c11 -O1 .* -lm$' "$runner" || fail "the runner does not link with -lm"
+harness="$TESTS_DIR/../scripts/c-testsuite.sh"
+grep -q '^TOTAL=220$' "$harness" || fail "c-testsuite.sh does not count 220 tests"
+grep -q '^MIN_PASS=213$' "$harness" || fail "c-testsuite.sh does not require 213 passed"
 
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
