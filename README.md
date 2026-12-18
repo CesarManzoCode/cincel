@@ -10,7 +10,7 @@ Lo que cincel no demuestra está en [LIMITATIONS.md](LIMITATIONS.md). El contrat
 | --- | --- | --- |
 | K0 | Fundación: contrato, investigación, plan | cerrada |
 | K1 | Compilador de punta a punta (-O0), c-testsuite, writing-a-c-compiler-tests 1–18 | Cerrada |
-| K2 | Programas reales, torture, auto-compilación, determinismo | pendiente |
+| K2 | Programas reales, torture, auto-compilación, determinismo | Cerrada |
 | K3 | Optimizador, Csmith y YARPGen, medición y publicación | pendiente |
 
 ### Resultados de K1
@@ -22,6 +22,20 @@ Medidos en la verificación del cierre de K1 (registro en `vault/private/evidenc
 - programas `invalid_*`: `INVALID total=692 ok=692`;
 - c-testsuite: al menos 213 de 220 aprobadas; las otras siete se omiten con motivo en `scripts/c-testsuite/cincel.skip` (ver [LIMITATIONS.md](LIMITATIONS.md));
 - independencia: `ldd` lista solo libc y su cargador, y cincel ejecuta solo `as` y `ld`.
+
+### Resultados de K2
+
+Medidos en la verificación del cierre de K2 (registro en `vault/private/evidence/k2-acceptance.log`); todavía no son las cifras de `results/`, que se publican al cerrar K3:
+
+- pruebas propias (`make check`, con `-pedantic -Wall -Wextra -Werror`): 1109 aprobadas, 0 fallas, de 1109;
+- gcc.c-torture/execute (GCC 16.2.0): 1692 pruebas, 1364 aprobadas, 222 omitidas con motivo, 106 fallidas (P/(N-S) = 1364/1470);
+- gcc.c-torture/compile: 2003 pruebas, 1607 aprobadas, ninguna con muerte de cincel por señal (P/N = 1607/2003);
+- SQLite 3.54.1 compilado por cincel: `testrunner.tcl veryquick`, 0 errores de 331446 pruebas;
+- Lua 5.4.9: `all.lua` termina con `final OK !!!`; zlib: `*** zlib 64-bit test OK ***`;
+- bzip2, libpng, xz, pcre2 y libyaml: la suite de cada uno pasa;
+- auto-compilación: las etapas 2 y 3 son idénticas byte a byte, y las etapas 2 desde gcc, clang y tcc también (sha256 `a56839f7…9777`);
+- determinismo: la amalgamación de SQLite con -O2 da el mismo sha256 en dos directorios (`.s` `e938d7f1…`, `.o` `35410647…`);
+- sanitizadores: cincel con `-fsanitize=address,undefined` pasa c-testsuite y la suite propia sin reportes.
 
 ## Herramientas externas que usa la cadena
 
