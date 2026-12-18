@@ -10,6 +10,16 @@ Cambios y decisiones de cincel por versión. Las decisiones completas están en 
 - **La construcción se corrige para GCC 16, que rechaza declaraciones implícitas y asignaciones entre punteros incompatibles.** Descartado: relajar las advertencias con banderas. Por qué: cincel debe compilar con `-pedantic -Wall -Wextra -Werror`. Efecto medido: construye sin errores; prueba nueva `tests/driver/implicit_function.sh`.
 - **cincel rechaza con código de salida distinto de 0, sin señal y sin ejecutable los programas inválidos de la suite `invalid_*`.** Descartado: tratarlos como avisos. Por qué: C11 los prohíbe y el contrato exige error. Efecto medido: `INVALID total=692 ok=692`.
 
+## k2 — 2026-12-18
+
+- **cincel compila sin tocar su código y pasa las suites de SQLite 3.54.1, Lua 5.4.9, zlib, bzip2, libpng, xz, pcre2 y libyaml.** Descartado: parchear los programas de terceros. Por qué: el contrato prohíbe modificarlos. Efecto medido: SQLite `veryquick` con 0 errores de 331446 pruebas; Lua `final OK !!!`; zlib `*** zlib 64-bit test OK ***`; los cinco proyectos pasan.
+- **cincel acepta como extensión solo lo que las cabeceras del sistema y SQLite necesitan (enumeradores `unsigned int` y arreglos de tamaño cero en cabeceras del sistema, `-fpermissive`, `-I` de directorios del sistema) y rechaza el resto de lo que gcc solo avisa.** Descartado: aceptar en general las extensiones de gcc. Por qué: C11 las prohíbe y los programas `invalid_*` exigen rechazarlas. Efecto medido: 1109 pruebas propias aprobadas de 1109; los casos concretos están en `LIMITATIONS.md`.
+- **cincel ya no usa `atexit`: limpia sus temporales con `die()` y `exit_hook`.** Descartado: enlazar `crtbegin.o`. Por qué: el contrato lo excluye y el tcc instalado no enlaza programas con `atexit`. Efecto medido: la etapa 2 se construye desde gcc, clang y tcc.
+- **cincel se compila a sí mismo hasta un punto fijo, con el mismo resultado desde tres compiladores iniciales.** Descartado: confiar solo en la construcción con gcc. Por qué: la compilación doble diversa detecta un error o una puerta trasera del compilador inicial. Efecto medido: etapas 2 y 3 idénticas byte a byte; etapas 2 desde gcc, clang y tcc con el mismo sha256 (`a56839f7…9777`).
+- **La compilación es determinista y las construcciones que comparten `BUILDDIR` pueden correr a la vez.** Descartado: tolerar diferencias entre directorios. Por qué: el resultado debe depender solo de la entrada. Efecto medido: `.s` y `.o` de la amalgamación de SQLite con -O2 con el mismo sha256 en dos directorios.
+- **La suite torture de GCC se corre con umbrales y omisiones con motivo, y las fallas restantes se registran.** Descartado: ocultar las pruebas que fallan. Por qué: los resultados negativos se registran, no se esconden. Efecto medido: execute 1364 de 1470 no omitidas (222 omitidas, 106 fallidas); compile 1607 de 2003.
+- **cincel construido con `-fsanitize=address,undefined` pasa sus suites.** Descartado: confiar en la ausencia de errores de memoria sin medirla. Por qué: los sanitizadores los encuentran. Efecto medido: c-testsuite y la suite propia sin ningún reporte.
+
 ## [Sin publicar]
 
 ### Añadido
