@@ -38,7 +38,7 @@ __STDC_NO_VLA__ undefined
 ### 2.3 Cabeceras y bibliotecas
 
 - Cabeceras propias, incrustadas en el binario como cadenas en `src/headers.c` y servidas desde una ruta virtual que se busca primero: `stddef.h`, `stdarg.h`, `stdbool.h`, `float.h`, `stdalign.h`, `stdnoreturn.h`, `iso646.h`. Todo lo demás viene de la glibc instalada.
-- Orden de búsqueda de `<...>`: directorios `-I`, cabeceras incrustadas, `-isystem`, `/usr/local/include`, `/usr/include/x86_64-linux-gnu` si existe, `/usr/include`, `-idirafter`. `"..."` busca antes en el directorio del archivo que incluye y en `-iquote`. `-nostdinc` quita las rutas del sistema y las incrustadas.
+- Orden de búsqueda de `<...>`: directorios `-I`, cabeceras incrustadas, `-isystem`, `/usr/local/include`, `/usr/include/x86_64-linux-gnu` si existe, `/usr/include`, `-idirafter`. `"..."` busca antes en el directorio del archivo que incluye y en `-iquote`. `-nostdinc` quita las rutas del sistema y las incrustadas. Un `-I` que nombra un directorio del sistema de esta lista (o uno dado con `-isystem`) se ignora en la posición de `-I`, como en gcc: el directorio conserva su lugar y su condición de directorio del sistema (`tclConfig.sh` pasa `-I/usr/include` a `testfixture` de SQLite).
 - Nunca se usan rutas de GCC ni de clang ni se invoca a otro compilador para encontrarlas.
 - Enlace: `ld` directo con `-m elf_x86_64 --dynamic-linker /lib64/ld-linux-x86-64.so.2`, `crt1.o` (o `Scrt1.o` con `-pie`), `crti.o`, los objetos, `-lc` y `crtn.o`. `crt1.o` y las bibliotecas se buscan, en orden, en `-L`, `/usr/local/lib`, `/usr/lib/x86_64-linux-gnu`, `/lib/x86_64-linux-gnu`, `/usr/lib64`, `/lib64`, `/usr/lib`, `/lib`. Sin `crtbegin.o`, `crtend.o` ni `libgcc`. `-static` se rechaza con un mensaje de error.
 
@@ -56,7 +56,7 @@ __STDC_NO_VLA__ undefined
 | `-D nombre[=valor]`, `-U nombre` | En el orden de la línea de órdenes. |
 | `-std=c89/c90/gnu89/c99/gnu99/c11/gnu11/c17/gnu17`, `-ansi` | Modo de lenguaje. `c17` y `gnu17` se tratan como C11, con `__STDC_VERSION__` 201710L. |
 | `-O0`, `-O`, `-O1`, `-O2`, `-O3`, `-Os` | `-O0` sin optimizar; las demás activan la tubería completa de optimización (sección 4.3). |
-| `-fpermissive` | Declaraciones implícitas de función e `int` implícito pasan a aviso. |
+| `-fpermissive` | Declaraciones implícitas de función, `int` implícito y un `;` suelto en ámbito de archivo (fuera de las funciones) pasan a aviso; ver 2.5. |
 | `-fPIC`, `-fpic`, `-fPIE`, `-fpie`, `-fno-pic`, `-fno-pie` | Aceptadas; el código siempre es independiente de posición. |
 | `-shared`, `-pie`, `-no-pie`, `-rdynamic` | Tipo de enlace; por defecto ejecutable no PIE. |
 | `-l`, `-L`, `-Wl,a,b`, `-Xlinker x`, `-pthread` | Pasan a `ld` (`-pthread` añade `-lpthread`). |
@@ -74,7 +74,7 @@ __STDC_NO_VLA__ undefined
 
 - Toda violación de restricción o de sintaxis de C11 es error: mensaje `archivo:línea:columna: error: ...` en la salida de error, código de salida 1 y ningún archivo de salida (se borra lo parcial).
 - La regla es la del estándar, no la de `-pedantic` de gcc: lo que C11 no prohíbe por restricción o sintaxis (por ejemplo, convertir entre puntero a objeto y puntero a función) se acepta. Los 692 programas de `invalid_*` de writing-a-c-compiler-tests son violaciones de restricción o de sintaxis de C11 (hecho: `gcc -std=c11 -pedantic-errors -c` rechaza los 692 en esta máquina), entre ellas `{}` vacío, estructura sin miembros, `;` sobrante en una lista de miembros, comparar punteros de tipos distintos, cadena más larga que su arreglo, secuencia de escape desconocida, aritmética con `void *` y declaración tras etiqueta.
-- La declaración implícita de función, el `int` implícito, la asignación entre punteros incompatibles y la conversión implícita entre entero y puntero son error en C99 y C11, y aviso con `-std=c89/gnu89/-ansi` o `-fpermissive`.
+- La declaración implícita de función, el `int` implícito, la asignación entre punteros incompatibles y la conversión implícita entre entero y puntero son error en C99 y C11, y aviso con `-std=c89/gnu89/-ansi` o `-fpermissive`. Un `;` suelto en ámbito de archivo es error de sintaxis y solo pasa a aviso con `-fpermissive`.
 - Un fallo interno termina con código 70 y mensaje `internal error`. cincel no instala manejadores de `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE` ni `SIGABRT`: un fallo real debe verse como muerte por señal.
 - Recursión del analizador acotada (profundidad máxima documentada en el código) para que una entrada patológica dé error y no desborde la pila.
 
@@ -171,7 +171,7 @@ Todos los arneses leen `CINCEL` del entorno (por defecto `build/cincel`), escrib
 | `scripts/invalid.py` | Compila cada `.c` bajo un directorio `invalid_*` de writing-a-c-compiler-tests; imprime `INVALID total=N ok=M`; ok = código de salida distinto de 0, sin muerte por señal y sin ejecutable. |
 | `scripts/torture.py execute` | Compila, enlaza (`-lm`) y ejecuta cada `gcc.c-torture/execute/*.c` (sin `ieee/`) con `-O1 -w` y las opciones de modo de la sección 7; imprime `TORTURE-EXEC total=N pass=P fail=F skip=S`; escribe `build/verify/torture-execute.tsv` con columnas `test`, `status` (`pass`, `fail`, `skip`), `reason`, `flags`. |
 | `scripts/torture.py compile` | Compila con `-c` cada `gcc.c-torture/compile/*.c`; imprime `TORTURE-COMPILE total=N pass=P crash=C` (más `fail=F` al final si quiere); escribe `build/verify/torture-compile.tsv` con `status` en `pass`, `fail`, `crash`. `crash` = muerte por señal o tiempo agotado. Un archivo con `dg-error` pasa si cincel lo rechaza sin señal; los demás pasan si salen 0. |
-| `scripts/sqlite.sh` | Configura fuera del árbol, en `build/sqlite/`, el árbol prístino `.cache/src/sqlite-src-3540100` con `CC=$CINCEL`; construye `testfixture` y `sqlite3`; corre `test/testrunner.tcl veryquick` desde `build/sqlite/`; pasa si en `build/sqlite/testrunner.db` la tabla `jobs` no tiene filas con `state` distinto de `done` u `omit` y tiene al menos una `done`; sale 77 si falta `tclsh` o `tclConfig.sh`. |
+| `scripts/sqlite.sh` | Configura fuera del árbol, en `build/sqlite/`, el árbol prístino `.cache/src/sqlite-src-3540100` con `CC=$CINCEL`; construye `testfixture` y `sqlite3` con `make CFLAGS='-O2 -fpermissive'` (`configure` corre con las opciones por defecto de cincel); corre `test/testrunner.tcl veryquick` desde `build/sqlite/`; pasa si en `build/sqlite/testrunner.db` la tabla `jobs` no tiene filas con `state` distinto de `done` u `omit` y tiene al menos una `done`; sale 77 si falta `tclsh` o `tclConfig.sh`. |
 | `scripts/lua.sh` | Construye Lua 5.4.9 en una copia en `build/lua/` con `make linux CC=$CINCEL`; corre `../src/lua -e"_U=true" all.lua` en el directorio de pruebas; exige salida 0 y la línea `final OK !!!`. |
 | `scripts/zlib.sh` | En una copia en `build/zlib/`: `CC=$CINCEL ./configure && make test`; exige `*** zlib test OK ***` y salida 0. |
 | `scripts/projects.py` | Construye y prueba cada proyecto adicional (sección 7) en `build/projects/<nombre>/`; imprime una línea `PASS <nombre>` o `FAIL <nombre>` por proyecto y guarda el registro de la suite en `build/projects/<nombre>/test.log`. |
@@ -367,7 +367,7 @@ Decisión: los proyectos con libtool se configuran con `--disable-shared`.
 Razón: libtool no conoce a cincel y deja vacías sus banderas de PIC; slimcc lo resuelve parcheando `configure`, cosa que aquí está prohibida, y una opción de `configure` no es un parche.
 
 **D29 — Política de diagnósticos.**
-Decisión: toda violación de restricción o de sintaxis de C11 es error por defecto; `-fpermissive` y los modos C89 la bajan a aviso solo para declaración implícita, `int` implícito, punteros incompatibles y entero-puntero (sección 2.5).
+Decisión: toda violación de restricción o de sintaxis de C11 es error por defecto; `-fpermissive` y los modos C89 la bajan a aviso solo para declaración implícita, `int` implícito, punteros incompatibles y entero-puntero, y `-fpermissive` además para un `;` suelto en ámbito de archivo (secciones 2.4 y 2.5).
 Razón: el criterio de diagnósticos exige rechazar los 692 programas inválidos sin opciones especiales, y la regla del estándar (no la de `-pedantic`) no rechaza construcciones válidas que usan SQLite y otros proyectos.
 
 ## 11. Contradicciones resueltas
@@ -376,3 +376,4 @@ Razón: el criterio de diagnósticos exige rechazar los 692 programas inválidos
 - La idea pide `--chapter 20` de writing-a-c-compiler-tests, que exige optimizaciones y asignación de registros; ese criterio cierra en K3 y K1 se mide con `--chapter 18 --extra-credit`.
 - El umbral original de c-testsuite (215 de 220) era inviable con la sección 2.5, que obliga a rechazar 7 pruebas; se bajó a 213 de 220 (sección 7 y D08) en vez de convertir esas extensiones de gcc en avisos, porque eso contradiría los programas de `invalid_*`, que exigen rechazar, entre otras, la estructura sin miembros.
 - La idea habla de 14 GiB de RAM y el entorno de 16 GB: `free` reporta 14 GiB utilizables; vale el límite de 14 GiB.
+- Con la regla de la sección 2.5 y sin modificar SQLite (sección 5), `testfixture` no compila: tiene una función pasada como `void *` sin *cast* (`MFUNCTION` de `func.c` y el código md5 de las pruebas en Tcl), un `struct dirent *` asignado desde `readdir64` y un `;` suelto en ámbito de archivo (`ext/misc/base64.c`, `base85.c` y `basexx.c`), y `tclConfig.sh` le pasa `-I/usr/include`. Se resolvió así: `-fpermissive` también baja a aviso el `;` suelto en ámbito de archivo (2.4, 2.5 y D29), `scripts/sqlite.sh` construye con `make CFLAGS='-O2 -fpermissive'` (sección 6) y un `-I` que nombra un directorio del sistema se ignora como en gcc (2.3). Sin opciones, la regla de diagnósticos no cambia, así que el criterio de los 692 programas de `invalid_*` sigue intacto.
