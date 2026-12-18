@@ -15,16 +15,21 @@ SRCS := $(sort $(wildcard src/*.c))
 OBJS := $(patsubst src/%.c,$(BUILDDIR)/obj/%.o,$(SRCS))
 HDRS := $(wildcard src/*.h)
 
+# Every output is written under a name of its own (the shell's PID) and then
+# renamed over the target, so builds that share BUILDDIR at the same time
+# never read or run a partial object or binary.
+TMP = $@.$$$$.tmp
+
 .PHONY: all check fetch verify clean
 
 all: $(BUILDDIR)/cincel
 
 $(BUILDDIR)/cincel: $(OBJS)
-	$(CC) -o $@ $(OBJS) $(EXTRA_LDFLAGS)
+	$(CC) -o $(TMP) $(OBJS) $(EXTRA_LDFLAGS) && mv -f $(TMP) $@
 
 $(BUILDDIR)/obj/%.o: src/%.c $(HDRS)
 	@mkdir -p $(BUILDDIR)/obj
-	$(CC) $(CFLAGS_BASE) $(EXTRA_CFLAGS) -c -o $@ $<
+	$(CC) $(CFLAGS_BASE) $(EXTRA_CFLAGS) -c -o $(TMP) $< && mv -f $(TMP) $@
 
 check:
 	$(MAKE) BUILDDIR=$(CHECK_BUILDDIR) EXTRA_CFLAGS="$(CHECK_FLAGS) $(EXTRA_CFLAGS)" all
