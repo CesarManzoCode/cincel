@@ -1,21 +1,74 @@
 /* Entry point of the compiler phases called by the driver (vault/CONTRACT.md,
- * section 4.1): preprocessing, parsing, lowering to the IR, selection of the
- * MIR, placement of virtual registers and emission of the assembly text. */
+ * section 4.1): preprocessing, parsing, lowering to the IR, the -O1
+ * optimizer, selection of the MIR, placement of virtual registers and
+ * emission of the assembly text. */
 #include "mir.h"
 
 #include <errno.h>
 #include <string.h>
 
+/* With -fverify-ssa, the verifier that fits the state of f. */
+static void check_ir(IrFunc *f, const Options *opt)
+{
+    if (!opt->verify_ssa)
+        return;
+    if (f->is_ssa)
+        ssa_verify(f);
+    else
+        ir_verify_func(f);
+}
+
+/* The SSA part of the -O1 pipeline (section 4.3, D03), which every level
+ * but -O0 runs: promotion, dead code, control flow simplification and dead
+ * code again (folded branches leave their conditions unused). A function
+ * that calls setjmp or a relative stays as at -O0: its locals must keep
+ * their memory across the second return. Returns whether f is in SSA. */
+static int optimize_ssa(IrFunc *f, const Options *opt)
+{
+    if (opt->opt_level == 0 || ir_calls_returns_twice(f))
+        return 0;
+    ssa_build(f);
+    check_ir(f, opt);
+    ssa_dce(f);
+    check_ir(f, opt);
+    ssa_simplify_cfg(f);
+    check_ir(f, opt);
+    ssa_dce(f);
+    check_ir(f, opt);
+    return 1;
+}
+
+/* The whole machine-independent pipeline: f leaves it out of SSA, ready
+ * for selection. */
+static void optimize(IrFunc *f, const Options *opt)
+{
+    if (!optimize_ssa(f, opt))
+        return;
+    ssa_destroy(f);
+    check_ir(f, opt);
+}
+
+typedef struct Dump {
+    FILE *out;
+    const Options *opt;
+} Dump;
+
+/* -fdump-ir writes the IR that selection would receive; -fdump-ssa, the
+ * IR in SSA form after the last SSA pass. At -O0 both are the lowered IR. */
 static void dump_func(IrFunc *f, void *ctx)
 {
-    if (ctx)
-        ir_print_func(ctx, f);
+    Dump *d = ctx;
+    if (d->opt->dump_ssa)
+        optimize_ssa(f, d->opt);
+    else
+        optimize(f, d->opt);
+    ir_print_func(d->out, f);
 }
 
 static void dump_data(IrData *d, void *ctx)
 {
-    if (ctx)
-        ir_print_data(ctx, d);
+    Dump *dump = ctx;
+    ir_print_data(dump->out, d);
 }
 
 typedef struct Codegen {
@@ -24,11 +77,12 @@ typedef struct Codegen {
     const Options *opt;
 } Codegen;
 
-/* -O0 and, until the optimizer of K3 exists, every other level: each
- * virtual register lives in a stack slot. */
+/* Every virtual register lives in a stack slot, at every level until the
+ * register allocator exists; -O1 first runs the optimizer. */
 static void gen_func(IrFunc *f, void *ctx)
 {
     Codegen *cg = ctx;
+    optimize(f, cg->opt);
     MFunc *mf = x86_select(f, cg->nfuncs++);
     x86_spill_all(mf);
     x86_layout_frame(mf);
@@ -73,15 +127,17 @@ int compile_c(const Options *opt, const CompileJob *job)
         die(EXIT_ERROR);
     if (opt->dep_mode != DEP_NONE)
         pp_write_deps(job);
-    /* -fdump-ir writes the verified IR where the assembly would go. */
+    /* -fdump-ir and -fdump-ssa write the verified IR where the assembly
+     * would go. */
     FILE *ir_out = NULL;
-    if (opt->dump_ir) {
+    if (opt->dump_ir || opt->dump_ssa) {
         ir_out = job->output ? fopen(job->output, "w") : stdout;
         if (!ir_out)
             fatal("cannot open '%s' for writing: %s", job->output, strerror(errno));
     }
     if (ir_out) {
-        IrSink sink = {dump_func, dump_data, ir_out};
+        Dump dump = {ir_out, opt};
+        IrSink sink = {dump_func, dump_data, &dump};
         lower_program(prog, &sink);
         close_output(ir_out, job->output);
         return 0;
