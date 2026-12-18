@@ -5,12 +5,23 @@
 #include <errno.h>
 #include <string.h>
 
+void (*exit_hook)(void);
+
+_Noreturn void die(int status)
+{
+    void (*hook)(void) = exit_hook;
+    exit_hook = NULL; /* a failure inside the hook does not run it again */
+    if (hook)
+        hook();
+    exit(status);
+}
+
 /* ---- checked allocation ---- */
 
 static _Noreturn void out_of_memory(void)
 {
     fputs("cincel: error: out of memory\n", stderr);
-    exit(EXIT_ERROR);
+    die(EXIT_ERROR);
 }
 
 void *xmalloc(size_t n)
@@ -396,7 +407,7 @@ _Noreturn void fatal(const char *fmt, ...)
     va_start(ap, fmt);
     vreport(NULL, 0, 0, "error", fmt, ap);
     va_end(ap);
-    exit(EXIT_ERROR);
+    die(EXIT_ERROR);
 }
 
 void warning(const char *fmt, ...)
@@ -415,7 +426,7 @@ _Noreturn void error_at(const char *file, int line, int col, const char *fmt, ..
     va_start(ap, fmt);
     vreport(file, line, col, "error", fmt, ap);
     va_end(ap);
-    exit(EXIT_ERROR);
+    die(EXIT_ERROR);
 }
 
 void warning_at(const char *file, int line, int col, const char *fmt, ...)
@@ -434,5 +445,5 @@ _Noreturn void internal_error(const char *fmt, ...)
     va_start(ap, fmt);
     vreport(NULL, 0, 0, "internal error", fmt, ap);
     va_end(ap);
-    exit(EXIT_INTERNAL);
+    die(EXIT_INTERNAL);
 }

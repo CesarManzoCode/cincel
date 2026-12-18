@@ -138,6 +138,14 @@ char *read_file(const char *path, size_t *len);
 
 extern int diag_no_warnings; /* -w */
 
+/* Called once by die() before the process exits. The driver removes its
+ * temporaries here; atexit is not used because it lives in libc_nonshared.a
+ * and needs __dso_handle from crtbegin.o, which cincel does not link (2.3). */
+extern void (*exit_hook)(void);
+
+/* Runs exit_hook and exits with `status`. Every exit of cincel goes here. */
+_Noreturn void die(int status);
+
 _Noreturn void fatal(const char *fmt, ...);
 void warning(const char *fmt, ...);
 _Noreturn void error_at(const char *file, int line, int col, const char *fmt, ...);
