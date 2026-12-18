@@ -1,7 +1,9 @@
 # Shared setup for the sh harnesses (vault/CONTRACT.md, section 6).
 # Sourced, not run. Sets ROOT (the repository), VERIFY (build/verify) and
 # CINCEL (from the environment, default build/cincel, made absolute so the
-# harness may change directory), and defines need() and die().
+# harness may change directory), and defines need() and die(). A harness
+# that builds its own cincel sets OWN_CINCEL=1 before sourcing, and then
+# CINCEL need not exist yet.
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit 1
 VERIFY="$ROOT/build/verify"
@@ -30,4 +32,4 @@ die() {
     exit 1
 }
 
-[ -x "$CINCEL" ] || die "$CINCEL is not an executable (run make first)"
+[ -n "${OWN_CINCEL:-}" ] || [ -x "$CINCEL" ] || die "$CINCEL is not an executable (run make first)"

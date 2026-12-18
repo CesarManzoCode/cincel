@@ -41,6 +41,7 @@ Fuente única de lo que cincel no hace o no demuestra. Ningún otro archivo repi
 - Solo x86-64 Linux con glibc y la ABI System V. No hay otras arquitecturas, sistemas ni libc.
 - Ensambla y enlaza con GNU `as` y `ld` del sistema: no tiene ensamblador ni enlazador propios.
 - No enlaza estáticamente (`-static` se rechaza): la `libc.a` de glibc necesita `libgcc`, que cincel no usa.
+- Un programa que llama a `atexit` (o a otra función de `libc_nonshared.a` que use `__dso_handle`, como `at_quick_exit` o `pthread_atfork`) no enlaza con cincel: glibc la pone en `libc_nonshared.a`, que pide `__dso_handle`, y ese símbolo lo define `crtbegin.o`, que la sección 2.3 del contrato excluye (`undefined reference to '__dso_handle'`, visto al enlazar la etapa 2 de cincel antes de quitarle `atexit`). Por eso cincel mismo no usa `atexit`: limpia sus temporales con `die()` y `exit_hook` (`src/util.c`).
 - No emite información de depuración (`-g` se acepta y se ignora).
 - `_Thread_local` usa el modelo *local-exec* para los objetos definidos en la propia unidad, como fija el contrato: un objeto así no puede ir en una biblioteca compartida (`-shared`), porque `ld` rechaza la reubicación `@TPOFF` fuera de un ejecutable. Los objetos de otra unidad usan *initial-exec*, que en una biblioteca cargada con `dlopen` después del arranque puede fallar si no queda espacio de TLS estático.
 - La conversión de `unsigned long` a `float`, `double` o `long double` pasa por el x87 y supone la precisión extendida con que Linux arranca los procesos: un programa que baje el control de precisión del x87 obtiene ahí un doble redondeo. La aritmética de `long double` también depende de ese control, igual que con gcc.
@@ -66,5 +67,7 @@ Fuente única de lo que cincel no hace o no demuestra. Ningún otro archivo repi
 - libpng se enlaza con la zlib instalada en el sistema (`-lz`), no con una construida por cincel.
 - `-Werror` se acepta y se ignora como las demás `-W...`: las pruebas de `configure` que detectan un aviso compilando con `-Werror` (por ejemplo, la de visibilidad de pcre2, que espera que `#warning` falle) concluyen que no hay aviso y toman su camino conservador.
 - La compilación doble diversa necesita clang y tcc instalados; sin ellos, esa variante no se comprueba.
+- El tcc instalado en esta máquina es 0.9.28rc (2026-01-17), no el 0.9.27 que nombra el contrato. Ese tcc tampoco enlaza programas que llaman a `atexit`: al cargar `libc_nonshared.a` falla con `section type conflict: .note.GNU-stack` (visto al construir cincel con `CC=tcc` antes de quitarle `atexit`).
+- `scripts/stage-equiv.sh` compara de c-testsuite solo las líneas de resultado del TAP (`ok`/`not ok`): el resto del TAP es la traza del runner, que nombra la ruta del binario de cada etapa. De torture execute compara el TSV entero. No exige que cada suite cumpla su umbral; eso lo exigen `c-testsuite.sh` y `torture.py`.
 - La comparación no incluye cproc, chibicc, slimcc, Kefir ni CCC.
 - La propuesta del runner a c-testsuite y la solicitud de inclusión en Compiler Explorer dependen de terceros y no se comprueban con ningún comando.

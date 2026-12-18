@@ -271,7 +271,7 @@ static void parse_args(int argc, char **argv)
         /* Exact names first, so prefixes below cannot swallow them. */
         if (strcmp(a, "--version") == 0) {
             print_version(stdout);
-            exit(0);
+            die(0);
         } else if (strcmp(a, "-v") == 0) {
             opt.verbose = 1;
         } else if (strcmp(a, "-###") == 0) {
@@ -299,10 +299,10 @@ static void parse_args(int argc, char **argv)
             vec_push(&opt.macros, ((MacroArg){'D', "_REENTRANT"}));
         } else if (strcmp(a, "-dumpmachine") == 0) {
             printf("x86_64-linux-gnu\n");
-            exit(0);
+            die(0);
         } else if (strcmp(a, "-dumpversion") == 0) {
             printf("%s\n", CINCEL_VERSION);
-            exit(0);
+            die(0);
         } else if (strcmp(a, "-nostdinc") == 0) {
             opt.nostdinc = 1;
         } else if (strcmp(a, "-ansi") == 0) {
@@ -466,7 +466,7 @@ static void run_compiler(const char *input, InputLang lang, CompileStage stage, 
         return;
     pending_output = out;
     if (compile_c(&opt, &job) != 0)
-        exit(EXIT_ERROR);
+        die(EXIT_ERROR);
     pending_output = NULL;
 }
 
@@ -482,7 +482,7 @@ static void assemble(const char *input, const char *out)
         vec_push(&args, input);
     pending_output = out;
     if (run_command(&args) != 0)
-        exit(EXIT_ERROR);
+        die(EXIT_ERROR);
     pending_output = NULL;
     vec_free(&args);
 }
@@ -547,7 +547,7 @@ static void link_objects(const StrVec *inputs)
 
     pending_output = out;
     if (run_command(&args) != 0)
-        exit(EXIT_ERROR);
+        die(EXIT_ERROR);
     pending_output = NULL;
     vec_free(&args);
 }
@@ -653,7 +653,7 @@ static void raise_stack_limit(void)
 int main(int argc, char **argv)
 {
     raise_stack_limit();
-    atexit(cleanup);
+    exit_hook = cleanup;
     opt.std = STD_GNU11;
     parse_args(argc, argv);
 
@@ -684,7 +684,7 @@ int main(int argc, char **argv)
     }
     if (nfiles == 0) {
         if (opt.verbose || print_only)
-            return 0;
+            die(0);
         fatal("no input files");
     }
     if (output && mode != MODE_LINK && count_outputs() > 1)
@@ -701,5 +701,5 @@ int main(int argc, char **argv)
     if (mode == MODE_LINK)
         link_objects(&link_inputs);
     vec_free(&link_inputs);
-    return 0;
+    die(0);
 }

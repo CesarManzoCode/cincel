@@ -34,6 +34,8 @@ STEPS = [
     ("lua", ["sh", "scripts/lua.sh"]),
     ("zlib", ["sh", "scripts/zlib.sh"]),
     ("projects", [sys.executable, "scripts/projects.py"]),
+    ("bootstrap", ["sh", "scripts/bootstrap.sh"]),
+    ("stage-equiv", ["sh", "scripts/stage-equiv.sh"]),
     ("determinism", ["sh", "scripts/determinism.sh"]),
     ("sanitize", ["sh", "scripts/sanitize.sh"]),
 ]
