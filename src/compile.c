@@ -69,6 +69,8 @@ int compile_c(const Options *opt, const CompileJob *job)
     }
 
     Program *prog = parse_program(opt);
+    if (diag_soft_errors)
+        die(EXIT_ERROR);
     if (opt->dep_mode != DEP_NONE)
         pp_write_deps(job);
     /* -fdump-ir writes the verified IR where the assembly would go. */

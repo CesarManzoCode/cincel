@@ -1030,9 +1030,13 @@ static void gen_cond(Node *n, IrBlock *t, IrBlock *f)
         break;
     }
     if (n->type->kind == TY_ARRAY || n->type->kind == TY_FUNC) {
-        /* The address of an object or a function is never null. */
-        gen_addr(n);
-        emit_jmp(t);
+        /* The address of an object or a function is never null, unless
+         * it names an undefined weak symbol. */
+        int a = gen_addr(n);
+        if (n->kind == ND_VAR && find_attr(n->var->attrs, "weak"))
+            emit_br(a, t, f);
+        else
+            emit_jmp(t);
         return;
     }
     int v = gen_expr(n);

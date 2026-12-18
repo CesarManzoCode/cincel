@@ -146,8 +146,28 @@ int at_declaration(void)
     switch (peek_kw(0)) {
     case KW_TYPEDEF: case KW_EXTERN: case KW_STATIC: case KW_AUTO: case KW_REGISTER:
     case KW_THREAD_LOCAL: case KW_INLINE: case KW_NORETURN: case KW_STATIC_ASSERT:
-    case KW_ATTRIBUTE:
         return 1;
+    case KW_ATTRIBUTE: {
+        /* Attributes followed by ';' are an attribute statement, such as
+         * __attribute__((fallthrough));, not a declaration. */
+        size_t j = 0;
+        while (peek_kw(j) == KW_ATTRIBUTE) {
+            j++;
+            int depth = 0;
+            do {
+                if (peek(j)->kind == TK_EOF)
+                    return 1;
+                if (at_punct_k(j, P_LPAREN))
+                    depth++;
+                else if (at_punct_k(j, P_RPAREN))
+                    depth--;
+                else if (depth == 0)
+                    return 1;
+                j++;
+            } while (depth > 0);
+        }
+        return !at_punct_k(j, P_SEMI);
+    }
     case KW_EXTENSION: {
         size_t k = 0;
         while (peek_kw(k) == KW_EXTENSION)
@@ -550,8 +570,9 @@ done:
         /* Implicit int: an error since C99 (CONTRACT 2.5). */
         Token *at = peek(0);
         if (ps.c99 && !ps.opt->permissive)
-            error_tok(at, "type specifier missing, defaults to 'int'");
-        warning_tok(at, "type specifier missing, defaults to 'int'");
+            error_soft_tok(at, "type specifier missing, defaults to 'int'");
+        else
+            warning_tok(at, "type specifier missing, defaults to 'int'");
         base = ty_int;
     }
     ds->type = qualify(base, ds->quals, ds->tok);
@@ -829,21 +850,25 @@ static Type *parse_enum_spec(DeclSpec *ds, SpecContext ctx)
         if (nt->kind != TK_IDENT || peek_kw(0) != KW_NONE)
             error_expected("identifier");
         next_tok();
+        int sys = (nt->flags & TF_SYSTEM) != 0;
         Attr *ea = NULL;
         parse_attributes(&ea);
         if (accept_punct(P_ASSIGN)) {
             value = parse_int_const("enumerator value");
         } else if (!first) {
-            if (value == INT32_MAX)
+            if (value == (sys ? (int64_t)UINT32_MAX : INT32_MAX))
                 error_tok(nt, "overflow in enumeration values");
             value++;
         }
-        if (value < INT32_MIN || value > INT32_MAX)
+        /* 6.7.2.2p2 is a constraint, but the glibc's <sys/epoll.h> has
+         * EPOLLET = 1u << 31: in a system header, as gcc does, a value
+         * that only fits unsigned int is accepted and has that type. */
+        if (value < INT32_MIN || value > (sys ? (int64_t)UINT32_MAX : INT32_MAX))
             error_tok(nt, "enumerator value for '%s' is not representable as 'int'", nt->text);
         Obj *here = lookup_ident_here(nt->text);
         if (here)
             error_tok(nt, "redeclaration of '%s'", nt->text);
-        Obj *c = new_obj(OBJ_ENUM_CONST, nt->text, nt, ty_int);
+        Obj *c = new_obj(OBJ_ENUM_CONST, nt->text, nt, value > INT32_MAX ? ty_uint : ty_int);
         c->enum_value = value;
         declare_ident(nt->text, c);
         if (first || value < min)
@@ -1027,10 +1052,14 @@ static void parse_array_suffix(DeclOp *op)
     if (!type_is_integer(e->type))
         error_tok(e->tok, "size of array has non-integer type");
     int64_t v;
-    if (eval_int_const(e, &v)) {
+    /* A size such as 1/0 is not a constant expression (6.6p4): the array
+     * is a VLA, as in gcc, and an error only where a VLA is one. */
+    if (eval_int_const_soft(e, &v)) {
         if (type_is_signed(e->type) ? v < 0 : (uint64_t)v > INT64_MAX / 2)
             error_tok(e->tok, "size of array is negative or too large");
-        if (v == 0)
+        /* A constraint (6.7.6.2p1), but the glibc's struct file_handle
+         * ends in f_handle[0]: accepted in a system header, as by gcc. */
+        if (v == 0 && !(e->tok->flags & TF_SYSTEM))
             error_tok(e->tok, "zero-size array");
         op->len = v;
         return;
@@ -1581,8 +1610,9 @@ static void parse_kr_declarations(DeclOp *op)
         Obj *p = op->param_objs[i];
         if (!p->type) {
             if (ps.c99 && !ps.opt->permissive)
-                error_tok(p->tok, "type of '%s' is not declared", p->name);
-            warning_tok(p->tok, "type of '%s' defaults to 'int'", p->name);
+                error_soft_tok(p->tok, "type of '%s' is not declared", p->name);
+            else
+                warning_tok(p->tok, "type of '%s' defaults to 'int'", p->name);
             p->type = ty_int;
         }
         op->params[i] = p->type;
@@ -1701,8 +1731,9 @@ static void parse_decl(Node ***tail, int for_init)
             (peek(1)->kind == TK_IDENT || at_punct_k(1, P_STAR)))
             error_tok(t, "unknown type name '%s'", t->text);
         if (ps.c99 && !ps.opt->permissive)
-            error_tok(t, "expected declaration specifiers before '%s'", t->text);
-        warning_tok(t, "type specifier missing, defaults to 'int'");
+            error_soft_tok(t, "expected declaration specifiers before '%s'", t->text);
+        else
+            warning_tok(t, "type specifier missing, defaults to 'int'");
         memset(&ds, 0, sizeof ds);
         ds.tok = t;
         ds.type = ty_int;

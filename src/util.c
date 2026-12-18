@@ -386,6 +386,7 @@ char *read_file(const char *path, size_t *len)
 /* ---- diagnostics ---- */
 
 int diag_no_warnings;
+int diag_soft_errors;
 
 static void vreport(const char *file, int line, int col, const char *kind,
                     const char *fmt, va_list ap)
@@ -437,6 +438,15 @@ void warning_at(const char *file, int line, int col, const char *fmt, ...)
     va_start(ap, fmt);
     vreport(file, line, col, "warning", fmt, ap);
     va_end(ap);
+}
+
+void error_soft_at(const char *file, int line, int col, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vreport(file, line, col, "error", fmt, ap);
+    va_end(ap);
+    diag_soft_errors++;
 }
 
 _Noreturn void internal_error(const char *fmt, ...)
