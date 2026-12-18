@@ -326,6 +326,48 @@ void ir_remove_unreachable(IrFunc *f)
         b->mark = 0;
 }
 
+void ir_map_uses(IrInst *i, void (*fn)(int *use, void *ctx), void *ctx)
+{
+    if (i->a)
+        fn(&i->a, ctx);
+    if (i->b)
+        fn(&i->b, ctx);
+    if (i->op == IR_CALL && i->call) {
+        IrCall *c = i->call;
+        if (!c->sym && c->callee)
+            fn(&c->callee, ctx);
+        for (int k = 0; k < c->nargs; k++)
+            if (c->args[k].val)
+                fn(&c->args[k].val, ctx);
+        if (c->ret_mem)
+            fn(&c->ret_mem, ctx);
+    }
+    if (i->op == IR_PHI && i->phi)
+        for (int k = 0; k < i->phi->n; k++)
+            if (i->phi->vals[k])
+                fn(&i->phi->vals[k], ctx);
+}
+
+int ir_returns_twice(const char *name)
+{
+    static const char *const names[] = {"setjmp", "sigsetjmp", "savectx", "vfork", "getcontext"};
+    while (*name == '_')
+        name++;
+    for (size_t k = 0; k < sizeof names / sizeof names[0]; k++)
+        if (strcmp(name, names[k]) == 0)
+            return 1;
+    return 0;
+}
+
+int ir_calls_returns_twice(IrFunc *f)
+{
+    for (IrBlock *b = f->blocks; b; b = b->next)
+        for (IrInst *i = b->first; i; i = i->next)
+            if (i->op == IR_CALL && i->call->sym && ir_returns_twice(i->call->sym->name))
+                return 1;
+    return 0;
+}
+
 /* ---- printer ---- */
 
 static void print_vreg(FILE *out, IrFunc *f, int v)
@@ -915,7 +957,7 @@ static void count_def(Verifier *v, IrInst *i, int r)
 {
     if (r <= 0 || r >= v->f->nvregs)
         vfail(v, i, "result is not a virtual register");
-    if (++v->defs[r] > 1)
+    if (++v->defs[r] > 1 && !v->f->multi_def)
         vfail(v, i, "virtual register defined more than once");
 }
 

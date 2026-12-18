@@ -1739,28 +1739,16 @@ static int spill_vreg(const MOperand *o)
     return o->kind == MO_MEM && o->base_kind == MB_SPILL ? o->base : 0;
 }
 
-/* Whether `name` is a function that may return twice (setjmp and its
- * relatives, with or without leading underscores: _setjmp, __sigsetjmp). */
-static int returns_twice(const char *name)
-{
-    static const char *const names[] = {"setjmp", "sigsetjmp", "savectx", "vfork", "getcontext"};
-    while (*name == '_')
-        name++;
-    for (size_t k = 0; k < sizeof names / sizeof names[0]; k++)
-        if (strcmp(name, names[k]) == 0)
-            return 1;
-    return 0;
-}
-
-/* A function that calls one of them keeps a slot per virtual register: a
- * temporary live across the call (as in `a[i] = setjmp(env)`, which C11
- * leaves undefined but programs write) must still hold its value when the
- * call returns the second time, after later code of the block ran. */
+/* A function that calls setjmp or a relative (ir_returns_twice) keeps a
+ * slot per virtual register: a temporary live across the call (as in
+ * `a[i] = setjmp(env)`, which C11 leaves undefined but programs write)
+ * must still hold its value when the call returns the second time, after
+ * later code of the block ran. */
 static int calls_returns_twice(MFunc *mf)
 {
     for (MBlock *b = mf->blocks; b; b = b->next)
         for (MInst *i = b->first; i; i = i->next)
-            if (i->op == M_CALL && i->sym && returns_twice(i->sym))
+            if (i->op == M_CALL && i->sym && ir_returns_twice(i->sym))
                 return 1;
     return 0;
 }

@@ -225,6 +225,10 @@ typedef struct Options {
     int opt_level; /* 0 for -O0; any other level enables the pipeline */
     int permissive;
     int dump_ir; /* -fdump-ir: with -S, write the IR text instead of assembly */
+    int dump_ssa; /* -fdump-ssa: with -S and -O1, write the IR in SSA form, after
+                   * the last SSA pass, instead of assembly */
+    int verify_ssa; /* -fverify-ssa: run the IR and SSA verifiers between the
+                     * passes of -O1 (an internal debugging option) */
     int pthread;
     int verbose;
     int nostdinc;

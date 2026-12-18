@@ -163,6 +163,7 @@ struct IrInst {
     IrSwitch *sw;
     IrPhi *phi;
     Type *ctype;
+    int mark;      /* scratch for passes */
 };
 
 struct IrBlock {
@@ -200,6 +201,8 @@ struct IrFunc {
     int nvregs;         /* vregs 1 .. nvregs-1 exist */
     int vreg_cap;
     int is_ssa;         /* phi nodes allowed (K3) */
+    int multi_def;      /* left SSA: the copies that replaced the phi
+                         * nodes assign some virtual registers more than once */
 };
 
 /* ---- data ---- */
@@ -260,12 +263,40 @@ int ir_successors(IrBlock *b, IrBlock **out, int max);
 /* Drops the blocks that cannot be reached from the entry and renumbers the
  * rest in layout order. */
 void ir_remove_unreachable(IrFunc *f);
+/* Calls fn on each virtual register operand that `i` reads (a, b, the
+ * callee, arguments and result memory of a call, phi operands), in that
+ * order; fn may rewrite it. */
+void ir_map_uses(IrInst *i, void (*fn)(int *use, void *ctx), void *ctx);
+/* Whether `name` is a function that may return twice (setjmp and its
+ * relatives, with or without leading underscores: _setjmp, __sigsetjmp). */
+int ir_returns_twice(const char *name);
+/* Whether `f` calls one of them directly. */
+int ir_calls_returns_twice(IrFunc *f);
 
 void ir_print_func(FILE *out, IrFunc *f);
 void ir_print_data(FILE *out, IrData *d);
 /* Structural checks; an internal error names the first problem. */
 void ir_verify_func(IrFunc *f);
 void ir_verify_data(IrData *d);
+
+/* ---- ssa.c: the SSA passes of -O1 (vault/CONTRACT.md, section 4.3) ---- */
+
+/* Promotes the scalar slots whose address does not escape and that are
+ * not volatile to SSA registers with pruned phi nodes; marks f as SSA. */
+void ssa_build(IrFunc *f);
+/* Mark-and-sweep removal of instructions whose results are never used and
+ * that have no side effect; drops the slots nothing refers to. */
+void ssa_dce(IrFunc *f);
+/* Folds branches whose outcome is known, removes unreachable blocks,
+ * threads jumps through empty blocks and merges a block into its only
+ * predecessor. */
+void ssa_simplify_cfg(IrFunc *f);
+/* Replaces the phi nodes by copies on the incoming edges (critical edges
+ * are split), sequentialized from parallel copies; f leaves SSA. */
+void ssa_destroy(IrFunc *f);
+/* ir_verify_func plus the SSA properties: one phi operand per predecessor
+ * and every use dominated by its definition. */
+void ssa_verify(IrFunc *f);
 
 /* ---- lower.c ---- */
 
