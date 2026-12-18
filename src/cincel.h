@@ -137,6 +137,8 @@ char *read_file(const char *path, size_t *len);
  * print `internal error` and exit with 70. No signal handlers are installed. */
 
 extern int diag_no_warnings; /* -w */
+/* Errors reported by error_soft_at; the unit fails once it is parsed. */
+extern int diag_soft_errors;
 
 /* Called once by die() before the process exits. The driver removes its
  * temporaries here; atexit is not used because it lives in libc_nonshared.a
@@ -150,11 +152,15 @@ _Noreturn void fatal(const char *fmt, ...);
 void warning(const char *fmt, ...);
 _Noreturn void error_at(const char *file, int line, int col, const char *fmt, ...);
 void warning_at(const char *file, int line, int col, const char *fmt, ...);
+/* An error after which parsing goes on as if it were a warning, so that the
+ * diagnostics that follow are reported too (as gcc does for implicit int). */
+void error_soft_at(const char *file, int line, int col, const char *fmt, ...);
 _Noreturn void internal_error(const char *fmt, ...);
 
 /* Diagnostics at a token. */
 #define error_tok(t, ...) error_at((t)->file, (t)->line, (t)->col, __VA_ARGS__)
 #define warning_tok(t, ...) warning_at((t)->file, (t)->line, (t)->col, __VA_ARGS__)
+#define error_soft_tok(t, ...) error_soft_at((t)->file, (t)->line, (t)->col, __VA_ARGS__)
 
 #define UNREACHABLE() internal_error("unreachable code reached at %s:%d", __FILE__, __LINE__)
 
@@ -280,7 +286,8 @@ enum {
     TF_BOL = 2,      /* first token of a source line (only from the lexer) */
     TF_NOEXPAND = 4, /* painted blue: never macro-expanded again */
     TF_DIGRAPH = 8,  /* spelled as a digraph */
-    TF_PARAM = 16    /* macro parameter in a replacement list; punct holds its index */
+    TF_PARAM = 16,   /* macro parameter in a replacement list; punct holds its index */
+    TF_SYSTEM = 32   /* read from a system header (pp.c) */
 };
 
 typedef struct Hideset Hideset;

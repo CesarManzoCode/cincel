@@ -24,7 +24,7 @@ int main(void)
     __builtin_strncpy(buf, "xyz", sizeof buf);
     CHECK(__builtin_strcmp(buf, "xyz") == 0 && buf[31] == 0);
     __builtin_strcat(buf, "1");
-    CHECK(__builtin_sprintf(buf + 4, "%d", 42) == 2 && __builtin_strcmp(buf, "xyz1") == 0);
+    CHECK(__builtin_sprintf(buf + 5, "%d", 42) == 2 && __builtin_strcmp(buf, "xyz1") == 0);
     CHECK(__builtin_snprintf(buf, 4, "%s", "abcdef") == 6 && __builtin_strlen(buf) == 3);
     CHECK(__builtin_mempcpy(buf, "pq", 2) == buf + 2);
     __builtin_bzero(buf, 8);

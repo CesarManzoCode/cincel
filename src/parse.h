@@ -169,6 +169,7 @@ Node *parse_cond_expr(void);
 int64_t parse_int_const(const char *what);
 /* Value of an integer constant expression; 0 if `n` is not one. */
 int eval_int_const(Node *n, int64_t *val);
+int eval_int_const_soft(Node *n, int64_t *val);
 Node *new_node(NodeKind kind, Token *tok);
 Node *new_int(int64_t v, Type *t, Token *tok);
 Node *new_cast(Node *n, Type *t);

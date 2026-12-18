@@ -418,6 +418,16 @@ static int signed_overflow(NodeKind k, int64_t a, int64_t b, Type *t, int64_t *o
     }
 }
 
+/* Set by __builtin_constant_p, which, like gcc, accepts any operand in an
+ * arm of ?:, && or || that is not evaluated: (1 ? 2 : x) is constant. */
+static int ev_skip_unevaluated;
+
+/* Set by eval_int_const_soft: an evaluation that breaks 6.6p4 (overflow,
+ * division by zero, bad shift) sets ev_soft_failed instead of an error. */
+static int ev_soft, ev_soft_failed;
+#define EV_ERROR(tok, ...) \
+    (ev_soft ? (void)(ev_soft_failed = 1) : error_tok(tok, __VA_ARGS__))
+
 /* Evaluates `n` as an integer constant expression. With `doit` zero it only
  * checks the form (for operands that are not evaluated, 6.6p3). */
 static int ev(Node *n, int64_t *v, int doit)
@@ -442,8 +452,12 @@ static int ev(Node *n, int64_t *v, int doit)
             for (int i = 0; i < bits; i++)
                 hi *= 2;
             long double lo = type_is_signed(t) ? -hi - 1 : -1;
-            if (doit && !(f > lo && f < hi))
-                error_tok(n->tok, "floating constant out of range of '%s'", type_str(t));
+            if (!(f > lo && f < hi)) {
+                if (doit)
+                    EV_ERROR(n->tok, "floating constant out of range of '%s'", type_str(t));
+                *v = 0;
+                return 1;
+            }
             *v = type_is_signed(t) ? (int64_t)f : (int64_t)(uint64_t)f;
             return 1;
         }
@@ -461,7 +475,7 @@ static int ev(Node *n, int64_t *v, int doit)
         else {
             if (doit && type_is_signed(t) &&
                 (type_size(t) < 8 ? a == INT32_MIN : a == INT64_MIN))
-                error_tok(n->tok, "integer overflow in constant expression");
+                EV_ERROR(n->tok, "integer overflow in constant expression");
             *v = wrap_to_type((int64_t)(0 - (uint64_t)a), t);
         }
         return 1;
@@ -470,7 +484,7 @@ static int ev(Node *n, int64_t *v, int doit)
             return 0;
         if (n->kind == ND_LOGAND ? !a : a) {
             *v = n->kind == ND_LOGOR;
-            return ev(n->rhs, &b, 0);
+            return ev_skip_unevaluated || ev(n->rhs, &b, 0);
         }
         if (!ev(n->rhs, &b, doit))
             return 0;
@@ -483,10 +497,10 @@ static int ev(Node *n, int64_t *v, int doit)
             return 0;
         if (a) {
             int ok = ev(n->then, v, doit);
-            return ok && ev(n->els, &b, 0);
+            return ok && (ev_skip_unevaluated || ev(n->els, &b, 0));
         } else {
             int ok = ev(n->els, v, doit);
-            return ok && ev(n->then, &b, 0);
+            return ok && (ev_skip_unevaluated || ev(n->then, &b, 0));
         }
     case ND_ADD: case ND_SUB: case ND_MUL: case ND_DIV: case ND_MOD: case ND_SHL: case ND_SHR:
     case ND_BITAND: case ND_BITOR: case ND_BITXOR:
@@ -520,7 +534,7 @@ int fold_int_binary(Node *n, int64_t a, int64_t b, int64_t *v, int doit)
             int64_t r;
             if (signed_overflow(n->kind, a, b, t, &r)) {
                 if (doit)
-                    error_tok(n->tok, "integer overflow in constant expression");
+                    EV_ERROR(n->tok, "integer overflow in constant expression");
                 r = 0;
             }
             *v = wrap_to_type(r, t);
@@ -532,14 +546,14 @@ int fold_int_binary(Node *n, int64_t a, int64_t b, int64_t *v, int doit)
     case ND_DIV: case ND_MOD:
         if (b == 0) {
             if (doit)
-                error_tok(n->tok, "division by zero in constant expression");
+                EV_ERROR(n->tok, "division by zero in constant expression");
             *v = 0;
             return 1;
         }
         if (type_is_signed(t)) {
             if (b == -1 && (type_size(t) < 8 ? a == INT32_MIN : a == INT64_MIN)) {
                 if (doit)
-                    error_tok(n->tok, "integer overflow in constant expression");
+                    EV_ERROR(n->tok, "integer overflow in constant expression");
                 *v = 0;
                 return 1;
             }
@@ -552,7 +566,7 @@ int fold_int_binary(Node *n, int64_t a, int64_t b, int64_t *v, int doit)
         int64_t width = type_size(t) * 8;
         if (type_is_signed(n->rhs->type) ? (b < 0 || b >= width) : ub >= (uint64_t)width) {
             if (doit)
-                error_tok(n->tok, "shift count out of range in constant expression");
+                EV_ERROR(n->tok, "shift count out of range in constant expression");
             *v = 0;
             return 1;
         }
@@ -582,6 +596,17 @@ int eval_int_const(Node *n, int64_t *val)
     if (!type_is_integer(n->type))
         return 0;
     return ev(n, val, 1);
+}
+
+/* Like eval_int_const, but an expression whose evaluation breaks 6.6p4
+ * is not constant instead of an error: int a[1/0] in a block is a VLA. */
+int eval_int_const_soft(Node *n, int64_t *val)
+{
+    ev_soft = 1;
+    ev_soft_failed = 0;
+    int ok = eval_int_const(n, val);
+    ev_soft = 0;
+    return ok && !ev_soft_failed;
 }
 
 int64_t parse_int_const(const char *what)
@@ -712,6 +737,12 @@ static Node *new_binary(NodeKind k, Node *l, Node *r, Token *tok)
             return n;
         }
         int eq = k == ND_EQ || k == ND_NE;
+        /* A null pointer constant such as ((void *)0) compares with any
+         * pointer, a pointer to a function included (6.5.9p2). */
+        if (eq && lt->kind == TY_PTR && is_null_ptr_const(r))
+            return binary(k, l, new_cast(r, lt), ty_int, tok);
+        if (eq && rt->kind == TY_PTR && is_null_ptr_const(l))
+            return binary(k, new_cast(l, rt), r, ty_int, tok);
         if (lt->kind == TY_PTR && rt->kind == TY_PTR) {
             Type *a = type_unqualified(lt->base), *b = type_unqualified(rt->base);
             int ok = type_compatible(a, b);
@@ -724,10 +755,6 @@ static Node *new_binary(NodeKind k, Node *l, Node *r, Token *tok)
                 lenient(tok, "comparison of distinct pointer types lacks a cast", lt, rt);
             return binary(k, l, r, ty_int, tok);
         }
-        if (eq && lt->kind == TY_PTR && is_null_ptr_const(r))
-            return binary(k, l, new_cast(r, lt), ty_int, tok);
-        if (eq && rt->kind == TY_PTR && is_null_ptr_const(l))
-            return binary(k, new_cast(l, rt), r, ty_int, tok);
         if ((lt->kind == TY_PTR && type_is_integer(rt)) ||
             (rt->kind == TY_PTR && type_is_integer(lt))) {
             lenient(tok, "comparison between pointer and integer", lt, rt);
@@ -1437,7 +1464,9 @@ static Node *parse_builtin(Keyword kw, Token *t)
         Node *e = parse_assign();
         expect_punct(P_RPAREN);
         int64_t v;
+        ev_skip_unevaluated = 1;
         int is_const = e->kind == ND_FNUM || (type_is_integer(e->type) && eval_int_const(e, &v));
+        ev_skip_unevaluated = 0;
         return new_int(is_const, ty_int, t);
     }
     case KW_VA_START: case KW_VA_END: case KW_VA_COPY: case KW_VA_ARG: {
@@ -2084,8 +2113,9 @@ static Node *parse_stmt_expr(Token *t)
 static Obj *implicit_function(Token *t)
 {
     if (ps.c99 && !ps.opt->permissive)
-        error_tok(t, "implicit declaration of function '%s'", t->text);
-    warning_tok(t, "implicit declaration of function '%s'", t->text);
+        error_soft_tok(t, "implicit declaration of function '%s'", t->text);
+    else
+        warning_tok(t, "implicit declaration of function '%s'", t->text);
     Obj *e = map_get(&ps.linked, t->text, t->len);
     if (!e) {
         e = arena_alloc(&tu_arena, sizeof *e);
@@ -2151,7 +2181,7 @@ static Node *parse_primary(void)
         if (o->kind == OBJ_TYPEDEF)
             error_tok(t, "expected expression before '%s'", t->text);
         if (o->kind == OBJ_ENUM_CONST)
-            return new_int(o->enum_value, ty_int, t);
+            return new_int(o->enum_value, o->type, t);
         return new_var_node(o, t);
     }
     default:

@@ -553,6 +553,8 @@ static Token *read_file_token(int directives)
         }
         if (f->guard_state != GUARD_INSIDE)
             f->guard_state = GUARD_NONE;
+        if (f->system)
+            t->flags |= TF_SYSTEM;
         return t;
     }
 }
@@ -1205,7 +1207,10 @@ static void do_define(Lexer *lx)
         if (old->kind != MK_OBJECT && old->kind != MK_FUNCTION)
             warning_at(name->file, name->line, name->col, "redefining builtin macro \"%s\"",
                        name->text);
-        else if (!macro_equal(old, m))
+        else if (!macro_equal(old, m) && !pp.file->system)
+            /* In a system header the new definition replaces the old one
+             * without a word, as in gcc: <readline/chardefs.h> defines
+             * CHAR_MAX as 127 when <limits.h> has not been read yet. */
             ERR(name, "\"%s\" redefined with a different definition", name->text);
     }
     map_put(&pp.macros, m->name, name->len, m);
@@ -1977,6 +1982,66 @@ static void predefine(StrBuf *sb, LangStd std)
         "__SIZEOF_WCHAR_T__ 4",
         "__SIZEOF_WINT_T__ 4",
         "__SIZEOF_PTRDIFF_T__ 8",
+        /* Beyond the list of 2.2, the types and limits that gcc and clang
+         * predefine: the glibc 2.44 headers name __SIZE_TYPE__ directly
+         * (openat2 in <bits/fcntl-linux.h>, <glob.h>), and so do
+         * gcc.c-torture and other programs. */
+        "__SIZE_TYPE__ unsigned long",
+        "__PTRDIFF_TYPE__ long",
+        "__WCHAR_TYPE__ int",
+        "__WINT_TYPE__ unsigned int",
+        "__INTMAX_TYPE__ long",
+        "__UINTMAX_TYPE__ unsigned long",
+        "__INTPTR_TYPE__ long",
+        "__UINTPTR_TYPE__ unsigned long",
+        "__CHAR16_TYPE__ unsigned short",
+        "__CHAR32_TYPE__ unsigned int",
+        "__INT8_TYPE__ signed char",
+        "__INT16_TYPE__ short",
+        "__INT32_TYPE__ int",
+        "__INT64_TYPE__ long",
+        "__UINT8_TYPE__ unsigned char",
+        "__UINT16_TYPE__ unsigned short",
+        "__UINT32_TYPE__ unsigned int",
+        "__UINT64_TYPE__ unsigned long",
+        "__SCHAR_MAX__ 0x7f",
+        "__SHRT_MAX__ 0x7fff",
+        "__INT_MAX__ 0x7fffffff",
+        "__LONG_MAX__ 0x7fffffffffffffffL",
+        "__LONG_LONG_MAX__ 0x7fffffffffffffffLL",
+        "__WCHAR_MAX__ 0x7fffffff",
+        "__WCHAR_MIN__ (-0x7fffffff - 1)",
+        "__SIZE_MAX__ 0xffffffffffffffffUL",
+        "__PTRDIFF_MAX__ 0x7fffffffffffffffL",
+        "__INTMAX_MAX__ 0x7fffffffffffffffL",
+        "__UINTMAX_MAX__ 0xffffffffffffffffUL",
+        "__INTPTR_MAX__ 0x7fffffffffffffffL",
+        "__UINTPTR_MAX__ 0xffffffffffffffffUL",
+        "__FLT_RADIX__ 2",
+        "__FLT_MANT_DIG__ 24",
+        "__DBL_MANT_DIG__ 53",
+        "__LDBL_MANT_DIG__ 64",
+        "__FLT_DIG__ 6",
+        "__DBL_DIG__ 15",
+        "__LDBL_DIG__ 18",
+        "__FLT_MIN_EXP__ (-125)",
+        "__DBL_MIN_EXP__ (-1021)",
+        "__LDBL_MIN_EXP__ (-16381)",
+        "__FLT_MAX_EXP__ 128",
+        "__DBL_MAX_EXP__ 1024",
+        "__LDBL_MAX_EXP__ 16384",
+        "__FLT_MAX__ 3.40282346638528859811704183484516925e+38F",
+        "__DBL_MAX__ ((double)1.79769313486231570814527423731704357e+308L)",
+        "__LDBL_MAX__ 1.18973149535723176502126385303097021e+4932L",
+        "__FLT_MIN__ 1.17549435082228750796873653722224568e-38F",
+        "__DBL_MIN__ ((double)2.22507385850720138309023271733240406e-308L)",
+        "__LDBL_MIN__ 3.36210314311209350626267781732175260e-4932L",
+        "__FLT_EPSILON__ 1.19209289550781250000000000000000000e-7F",
+        "__DBL_EPSILON__ ((double)2.22044604925031308084726333618164062e-16L)",
+        "__LDBL_EPSILON__ 1.08420217248550443400745280086994171e-19L",
+        "__FLT_DENORM_MIN__ 1.40129846432481707092372958328991613e-45F",
+        "__DBL_DENORM_MIN__ ((double)4.94065645841246544176568792868221372e-324L)",
+        "__LDBL_DENORM_MIN__ 3.64519953188247460252840593361941982e-4951L",
         "__ORDER_LITTLE_ENDIAN__ 1234",
         "__ORDER_BIG_ENDIAN__ 4321",
         "__BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__",

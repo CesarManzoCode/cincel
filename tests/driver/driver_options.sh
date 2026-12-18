@@ -55,7 +55,7 @@ SRC
 grep '^ *"ld"' cmd | grep -q '"-lpthread"' || fail "-pthread does not add -lpthread"
 
 # -v prints the version and every command, and neither names gcc or clang.
-"$CINCEL" -v a.c b.o -o p3 2> v.err || fail "-v failed"
+"$CINCEL" -v main.c a.c b.o c.o -lm -o p3 2> v.err || fail "-v failed: $(cat v.err)"
 grep -q '^cincel ' v.err || fail "-v did not print the version"
 grep -q '^ *"as"' v.err || fail "-v did not print the as command: $(cat v.err)"
 grep -q '^ *"ld"' v.err || fail "-v did not print the ld command"

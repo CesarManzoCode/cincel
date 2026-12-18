@@ -585,12 +585,33 @@ void emit_data(Emitter *e, IrData *d)
 
 /* ---- declarations without a definition here ---- */
 
+/* glibc keeps atexit, at_quick_exit and pthread_atfork in libc_nonshared.a,
+ * where they pass the hidden __dso_handle, which crtbegin.o defines, to
+ * __cxa_atexit. cincel links without crtbegin.o (CONTRACT 2.3), so a unit
+ * that uses one of them defines it itself: weak and hidden, so that several
+ * units share one and crtbegin.o wins when another driver links, and 0, the
+ * value of crtbegin.o in an executable (the handlers belong to the program). */
+static int uses_dso_handle(Obj *o)
+{
+    static const char *const users[] = {"atexit", "at_quick_exit", "pthread_atfork"};
+    if (o->kind != OBJ_FUNC || !o->is_used || o->is_local || !o->name ||
+        o->is_defined)
+        return 0;
+    for (size_t i = 0; i < sizeof users / sizeof users[0]; i++)
+        if (!strcmp(o->name, users[i]))
+            return 1;
+    return 0;
+}
+
 void emit_symbols(Emitter *e, Program *prog)
 {
     FILE *out = e->out;
     int first = 1;
+    int dso_handle = 0;
     for (size_t k = 0; k < prog->objs.len; k++) {
         Obj *o = prog->objs.data[k];
+        if (uses_dso_handle(o))
+            dso_handle = 1;
         if (o->kind != OBJ_FUNC && o->kind != OBJ_VAR)
             continue;
         if (o->is_local || !o->name)
@@ -617,4 +638,8 @@ void emit_symbols(Emitter *e, Program *prog)
             fprintf(out, "\t.weak\t%s\n", name);
         }
     }
+    if (dso_handle)
+        fprintf(out, "\n\t.section\t.bss\n\t.weak\t__dso_handle\n\t.hidden\t__dso_handle\n"
+                     "\t.align\t8\n\t.type\t__dso_handle, @object\n\t.size\t__dso_handle, 8\n"
+                     "__dso_handle:\n\t.zero\t8\n");
 }

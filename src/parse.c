@@ -668,6 +668,9 @@ Program *parse_program(const Options *opt)
         pop_scope();
     free(ps.toks);
     free(ps.kws);
+    map_free(&ps.linked);
+    map_free(&ps.labels);
+    vec_free(&ps.gotos);
     memset(&ps, 0, sizeof ps);
     ps.opt = opt;
     ps.gnu = opt->std == STD_GNU89 || opt->std == STD_GNU99 || opt->std == STD_GNU11 ||
