@@ -51,6 +51,9 @@ Fuente única de lo que cincel no hace o no demuestra. Ningún otro archivo repi
 ## Optimización
 
 - Sin inlining, optimización de bucles ni vectorización. La comparación de rendimiento no busca paridad con gcc -O2 ni clang -O2.
+- Con `-O1`, una función que llama a `setjmp`, `sigsetjmp`, `_setjmp`, `vfork` o un pariente no pasa por SSA ni por el asignador de registros: cada registro virtual conserva su ranura de pila, como en `-O0`, para que sus valores sobrevivan al segundo retorno.
+- El asignador de registros (`src/regalloc.c`) repite coloreo y reescritura de derrames hasta 32 rondas; si una función sigue sin colorear después, vuelve a una ranura de pila por registro virtual, como en `-O0`. No se ha medido si eso ocurre en algún programa.
+- La prueba de Briggs para fusionar un registro virtual con uno físico se omite cuando sus listas de vecinos suman más de 4096 nodos (cota de tiempo en funciones grandes); ahí solo se aplica la de George, y pueden quedar movimientos que la de Briggs habría quitado.
 
 ## Verificación
 

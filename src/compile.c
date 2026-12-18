@@ -1,7 +1,7 @@
 /* Entry point of the compiler phases called by the driver (vault/CONTRACT.md,
  * section 4.1): preprocessing, parsing, lowering to the IR, the -O1
- * optimizer, selection of the MIR, placement of virtual registers and
- * emission of the assembly text. */
+ * optimizer, selection of the MIR, register allocation (or stack slots at
+ * -O0) and emission of the assembly text. */
 #include "mir.h"
 
 #include <errno.h>
@@ -77,14 +77,19 @@ typedef struct Codegen {
     const Options *opt;
 } Codegen;
 
-/* Every virtual register lives in a stack slot, at every level until the
- * register allocator exists; -O1 first runs the optimizer. */
+/* -O1 runs the optimizer and the register allocator; at -O0, and in a
+ * function that calls setjmp or a relative (whose locals must survive the
+ * second return in memory, as optimize_ssa says), every virtual register
+ * lives in a stack slot. */
 static void gen_func(IrFunc *f, void *ctx)
 {
     Codegen *cg = ctx;
     optimize(f, cg->opt);
     MFunc *mf = x86_select(f, cg->nfuncs++);
-    x86_spill_all(mf);
+    if (cg->opt->opt_level != 0 && !ir_calls_returns_twice(f))
+        regalloc(mf);
+    else
+        x86_spill_all(mf);
     x86_layout_frame(mf);
     emit_func(cg->emitter, mf);
 }

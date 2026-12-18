@@ -3,8 +3,8 @@
  * sections 2.7 and 4.2).
  *
  * Selection is one IR instruction at a time and keeps every IR virtual
- * register as an MIR virtual register of the same number and size, so a
- * register allocator can take its place (K3). Operations narrower than 32
+ * register as an MIR virtual register of the same number and size, which
+ * regalloc.c assigns at -O1. Operations narrower than 32
  * bits that x86 lacks (8-bit multiplication, 8- and 16-bit division) work
  * on values extended to 32 bits. Fixed registers are written as physical
  * operands or implicit uses and defs.
@@ -37,9 +37,9 @@
  *
  * The frame is addressed from %rbp: frame objects (IR slots and the ones
  * the selector adds), then the spill slots (shared by virtual registers
- * whose lives do not overlap; see assign_spill_slots), then the saved
- * callee-saved registers, rounded to 16 bytes, so %rsp stays aligned at
- * every call.
+ * whose lives do not overlap; see assign_spill_slots), rounded so that
+ * with the callee-saved registers pushed below them %rsp stays 16-byte
+ * aligned at every call.
  * Slots aligned beyond 16 bytes live in an area whose aligned start is
  * computed once at entry. */
 #include "mir.h"
@@ -129,7 +129,7 @@ static void append(MBlock *b, MInst *i)
     b->last = i;
 }
 
-static void insert_before(MBlock *b, MInst *at, MInst *i)
+void mir_insert_before(MBlock *b, MInst *at, MInst *i)
 {
     i->next = at;
     i->prev = at->prev;
@@ -140,7 +140,7 @@ static void insert_before(MBlock *b, MInst *at, MInst *i)
     at->prev = i;
 }
 
-static void insert_after(MBlock *b, MInst *at, MInst *i)
+void mir_insert_after(MBlock *b, MInst *at, MInst *i)
 {
     i->prev = at;
     i->next = at->next;
@@ -151,7 +151,7 @@ static void insert_after(MBlock *b, MInst *at, MInst *i)
     at->next = i;
 }
 
-static MInst *new_inst(MOp op, int size)
+MInst *mir_new_inst(MOp op, int size)
 {
     MInst *i = arena_alloc(&fn_arena, sizeof *i);
     i->op = op;
@@ -163,7 +163,7 @@ static MInst *new_inst(MOp op, int size)
 
 static MInst *ins0(MOp op, int size)
 {
-    MInst *i = new_inst(op, size);
+    MInst *i = mir_new_inst(op, size);
     append(S.cur, i);
     return i;
 }
@@ -226,9 +226,8 @@ static void branch_if(MCond cc, MBlock *target)
 
 /* ---- virtual registers ---- */
 
-static int new_vreg_cls(int size, MVClass cls)
+int mir_new_vreg(MFunc *mf, int size, MVClass cls)
 {
-    MFunc *mf = S.mf;
     if (mf->nvregs == mf->vreg_cap) {
         int cap = mf->vreg_cap * 2;
         int *n = arena_alloc(&fn_arena, sizeof(int) * (size_t)cap);
@@ -246,13 +245,13 @@ static int new_vreg_cls(int size, MVClass cls)
 
 static int new_vreg(int size)
 {
-    return new_vreg_cls(size, VC_GPR);
+    return mir_new_vreg(S.mf, size, VC_GPR);
 }
 
 /* A vector register for a float (4) or a double (8). */
 static int new_xvreg(int size)
 {
-    return new_vreg_cls(size, VC_XMM);
+    return mir_new_vreg(S.mf, size, VC_XMM);
 }
 
 static int vsize(int v)
@@ -1110,7 +1109,13 @@ static void sel_switch(IrInst *i)
 {
     IrSwitch *sw = i->sw;
     int size = vsize(i->a);
-    ins2(M_MOV, size, op_vreg(i->a), op_preg(R_RAX));
+    /* The index is read as all of %rax below: a 32-bit value is moved
+     * zero-extended, an explicit extension that no pass may drop as a move
+     * of a register to itself. */
+    if (size == 4)
+        ins_ext(M_MOVZX, 4, 8, op_vreg(i->a), op_preg(R_RAX));
+    else
+        ins2(M_MOV, size, op_vreg(i->a), op_preg(R_RAX));
     if (size == 4) {
         int32_t lo = (int32_t)(uint32_t)(uint64_t)sw->lo;
         if (lo)
@@ -1587,7 +1592,7 @@ static int operand_size(MInst *i, int pos)
     }
 }
 
-static void operand_roles(MInst *i, int pos, int *use, int *def)
+void mir_operand_roles(MInst *i, int pos, int *use, int *def)
 {
     *use = 1;
     *def = 0;
@@ -1617,7 +1622,7 @@ static void operand_roles(MInst *i, int pos, int *use, int *def)
 }
 
 /* Whether operand `pos` may be a memory operand (the other one is not). */
-static int memory_allowed(MInst *i, int pos)
+int mir_memory_allowed(MInst *i, int pos)
 {
     switch (i->op) {
     case M_MOV:
@@ -1639,7 +1644,7 @@ static int memory_allowed(MInst *i, int pos)
 
 static MInst *spill_move(MOp op, int size, MOperand src, MOperand dst)
 {
-    MInst *m = new_inst(op, size);
+    MInst *m = mir_new_inst(op, size);
     m->ops[0] = src;
     m->ops[1] = dst;
     return m;
@@ -1659,7 +1664,7 @@ static void spill_inst(MBlock *b, MInst *i)
         if (o->kind != MO_MEM || o->base_kind != MB_VREG)
             continue;
         MReg r = gscratch[ng++];
-        insert_before(b, i, spill_move(M_MOV, 8, op_mem(MB_SPILL, o->base, 0, NULL), op_preg(r)));
+        mir_insert_before(b, i, spill_move(M_MOV, 8, op_mem(MB_SPILL, o->base, 0, NULL), op_preg(r)));
         o->base_kind = MB_PREG;
         o->base = r;
     }
@@ -1675,7 +1680,7 @@ static void spill_inst(MBlock *b, MInst *i)
             *o = op_mem(MB_SPILL, v, 0, NULL);
             continue;
         }
-        if (!has_mem && memory_allowed(i, pos)) {
+        if (!has_mem && mir_memory_allowed(i, pos)) {
             *o = op_mem(MB_SPILL, v, 0, NULL);
             has_mem = 1;
             continue;
@@ -1688,12 +1693,12 @@ static void spill_inst(MBlock *b, MInst *i)
         MOp mv = is_x ? M_FMOV : M_MOV;
         int size = operand_size(i, pos);
         int use, def;
-        operand_roles(i, pos, &use, &def);
+        mir_operand_roles(i, pos, &use, &def);
         if (use)
-            insert_before(b, i, spill_move(mv, size, op_mem(MB_SPILL, v, 0, NULL), op_preg(r)));
+            mir_insert_before(b, i, spill_move(mv, size, op_mem(MB_SPILL, v, 0, NULL), op_preg(r)));
         if (def) {
             MInst *st = spill_move(mv, size, op_preg(r), op_mem(MB_SPILL, v, 0, NULL));
-            insert_after(b, after, st);
+            mir_insert_after(b, after, st);
             after = st;
         }
         *o = op_preg(r);
@@ -1768,7 +1773,7 @@ static SpillSlots assign_spill_slots(MFunc *mf)
                     continue;
                 if (!home[v]) {
                     int use, def;
-                    operand_roles(i, pos, &use, &def);
+                    mir_operand_roles(i, pos, &use, &def);
                     home[v] = b;
                     local[v] = share && def && !use;
                 } else if (home[v] != b) {
@@ -1843,13 +1848,27 @@ void x86_layout_frame(MFunc *mf)
     for (int v = 1; v < mf->nvregs; v++)
         if (sp.slot_of[v] >= 0)
             mf->spill_off[v] = slot_off[sp.slot_of[v]];
+    /* The callee-saved registers the body uses are pushed right below the
+     * frame, in register order, and popped at each return; the frame is
+     * sized so that %rsp is 16-byte aligned after the pushes. */
+    int64_t pushed = 0;
+    for (int r = 0; r < R_NUM; r++)
+        if (mf->saved_regs & REG_BIT(r))
+            pushed += 8;
+    mf->frame_size = (off + pushed + 15) / 16 * 16 - pushed;
+    int64_t at = mf->frame_size;
     for (int r = 0; r < R_NUM; r++) {
         if (!(mf->saved_regs & REG_BIT(r)))
             continue;
-        off += 8;
-        mf->saved_off[r] = -off;
+        at += 8;
+        mf->saved_off[r] = -at;
     }
-    mf->frame_size = (off + 15) / 16 * 16;
+    mf->dynamic_sp = 0;
+    for (MBlock *b = mf->blocks; b; b = b->next)
+        for (MInst *i = b->first; i; i = i->next)
+            if (i->ops[1].kind == MO_PREG && i->ops[1].reg == R_RSP &&
+                !((i->op == M_ADD || i->op == M_SUB) && i->ops[0].kind == MO_IMM))
+                mf->dynamic_sp = 1;
     if (mf->frame_size > INT32_MAX)
         internal_error("function '%s': stack frame of %lld bytes is too large", mf->name,
                        (long long)mf->frame_size);
