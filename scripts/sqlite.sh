@@ -21,7 +21,9 @@
 # compiled with the build compiler, `cc`, as configure chooses.
 #
 # The tree is not modified: every generated file goes to build/sqlite/, and
-# a file of the tree newer than the start of the run fails the harness.
+# a path of the tree added or removed during the run, or a file newer than
+# its start, fails the harness. The suite's own byproducts in the tree
+# (test/probe.txt) are removed first; scripts/sqlite-tree.sh says why.
 # Outputs: build/verify/sqlite-configure.log, sqlite-build.log and
 # sqlite-tests.log; the runner's own testrunner.log and testrunner.db stay in
 # build/sqlite/. testrunner.tcl reads NJOB from the environment as its
@@ -55,6 +57,8 @@ unset MAKEFLAGS MFLAGS MAKELEVEL
 work="$ROOT/build/sqlite"
 rm -rf "$work" && mkdir -p "$work" || exit 1
 stamp="$work/.harness-start"
+tree_list="$work/.harness-tree"
+sh "$ROOT/scripts/sqlite-tree.sh" snapshot "$SRC" "$tree_list" || exit 1
 : > "$stamp" || exit 1
 
 # configure is a four-line wrapper: it runs autosetup/autosetup with the
@@ -89,8 +93,7 @@ status=$?
 tail -n 40 "$test_log"
 echo "$HARNESS: testrunner.tcl exited with $status"
 
-changed=$(find "$SRC" -newer "$stamp" -print | head -n 5)
-[ -z "$changed" ] || die "the source tree was modified: $changed"
+sh "$ROOT/scripts/sqlite-tree.sh" check "$SRC" "$tree_list" "$stamp" || exit 1
 
 db="$work/testrunner.db"
 [ -f "$db" ] || die "testrunner.tcl wrote no $db"
