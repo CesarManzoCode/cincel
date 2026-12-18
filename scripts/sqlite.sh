@@ -18,7 +18,9 @@
 # alone at file scope (ext/misc/base64.c, base85.c and basexx.c). configure
 # itself runs with cincel's defaults. The programs that the build runs on
 # this machine (jimsh0, lemon, mkkeywordhash, mksourceid, src-verify) are
-# compiled with the build compiler, `cc`, as configure chooses.
+# compiled with the build compiler, `cc`, as configure chooses. The suite
+# runs with `gcc` naming cincel (scripts/sqlite-gcc.sh): test/shellB.test
+# builds the fossildelta extension with `gcc` by name.
 #
 # The tree is not modified: every generated file goes to build/sqlite/, and
 # a path of the tree added or removed during the run, or a file newer than
@@ -87,8 +89,13 @@ for bin in testfixture sqlite3; do
     [ -x "$work/$bin" ] || die "make built no $bin"
 done
 
+# test/shellB.test compiles ext/misc/fossildelta.c with `gcc` by name;
+# scripts/sqlite-gcc.sh makes that name cincel for the suite only.
+alias_dir="$work/.harness-bin"
+sh "$ROOT/scripts/sqlite-gcc.sh" "$alias_dir" "$CINCEL" || exit 1
 test_log="$VERIFY/sqlite-tests.log"
-(cd "$work" && ./testfixture "$SRC/test/testrunner.tcl" veryquick) > "$test_log" 2>&1
+(cd "$work" && PATH="$alias_dir:$PATH" && export PATH &&
+    ./testfixture "$SRC/test/testrunner.tcl" veryquick) > "$test_log" 2>&1
 status=$?
 tail -n 40 "$test_log"
 echo "$HARNESS: testrunner.tcl exited with $status"
