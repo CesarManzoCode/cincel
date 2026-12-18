@@ -1,8 +1,9 @@
 /* The machine level (vault/CONTRACT.md, sections 2.7 and 4.2): MIR is a list
  * of real x86-64 instructions per block whose operands may still be virtual
  * registers. x86.c selects it from the IR; at -O0 x86_spill_all gives every
- * virtual register a stack slot of the %rbp frame (K3 plugs regalloc.c in
- * its place); emit.c writes AT&T text for GNU as. abi.c places arguments
+ * virtual register a stack slot of the %rbp frame, and at -O1 regalloc.c
+ * assigns them physical registers by graph coloring; emit.c writes AT&T
+ * text for GNU as. abi.c places arguments
  * and results by the System V AMD64 classification.
  *
  * Physical registers that an instruction reads or writes without naming
@@ -191,9 +192,13 @@ typedef struct MFunc {
     int frame_cap;
     int64_t *spill_off; /* per virtual register, from %rbp; set by x86_layout_frame,
                          * shared by registers whose lives do not overlap */
-    int64_t frame_size;   /* bytes below %rbp, a multiple of 16 */
-    unsigned saved_regs;  /* callee-saved registers the body uses */
-    int64_t saved_off[R_NUM]; /* where the prologue saves them, from %rbp */
+    int64_t frame_size;   /* bytes below %rbp; with the pushed registers, a
+                           * multiple of 16 */
+    unsigned saved_regs;  /* callee-saved registers the body uses, pushed by
+                           * the prologue in register order */
+    int64_t saved_off[R_NUM]; /* where the prologue pushes them, from %rbp */
+    int dynamic_sp;       /* the body moves %rsp beyond the call areas (alloca,
+                           * VLAs): returns recompute it before popping */
     Vec(MJumpTable *) tables;
     Vec(MConst *) consts;
 } MFunc;
@@ -261,6 +266,25 @@ MFunc *x86_select(IrFunc *f, int index);
 void x86_spill_all(MFunc *mf);
 /* Assigns frame offsets; run after register assignment. */
 void x86_layout_frame(MFunc *mf);
+
+/* Pieces of the MIR shared by x86.c and regalloc.c. */
+int mir_new_vreg(MFunc *mf, int size, MVClass cls);
+MInst *mir_new_inst(MOp op, int size);
+void mir_insert_before(MBlock *b, MInst *at, MInst *i);
+void mir_insert_after(MBlock *b, MInst *at, MInst *i);
+/* Whether operand `pos` of i is read and whether it is written (the base
+ * and index of a memory operand are always read). */
+void mir_operand_roles(MInst *i, int pos, int *use, int *def);
+/* Whether operand `pos` of i may be a memory operand, the other one not
+ * being one. */
+int mir_memory_allowed(MInst *i, int pos);
+
+/* ---- regalloc.c ---- */
+
+/* -O1: assigns every general and vector virtual register a physical
+ * register, spilling to %rbp slots where it must, and records the
+ * callee-saved registers used in saved_regs (CONTRACT 4.3, step 7). */
+void regalloc(MFunc *mf);
 
 /* ---- emit.c ---- */
 

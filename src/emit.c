@@ -249,12 +249,21 @@ static void print_one(Emitter *e, MFunc *mf, const char *mnemonic, MOperand *o, 
     fputc('\n', e->out);
 }
 
+/* Pops the callee-saved registers that the prologue pushed. After alloca
+ * or a VLA %rsp is first put back right below them. */
 static void emit_restore_saved(Emitter *e, MFunc *mf)
 {
+    int64_t lowest = 0;
     for (int r = 0; r < R_NUM; r++)
+        if ((mf->saved_regs & REG_BIT(r)) && mf->saved_off[r] < lowest)
+            lowest = mf->saved_off[r];
+    if (!lowest)
+        return;
+    if (mf->dynamic_sp)
+        fprintf(e->out, "\tleaq\t%lld(%%rbp), %%rsp\n", (long long)lowest);
+    for (int r = R_NUM - 1; r >= 0; r--)
         if (mf->saved_regs & REG_BIT(r))
-            fprintf(e->out, "\tmovq\t%lld(%%rbp), %%%s\n", (long long)mf->saved_off[r],
-                    reg_name(r, 8));
+            fprintf(e->out, "\tpopq\t%%%s\n", reg_name(r, 8));
 }
 
 static void emit_inst(Emitter *e, MFunc *mf, MBlock *b, MInst *i)
@@ -480,8 +489,7 @@ void emit_func(Emitter *e, MFunc *mf)
         fprintf(out, "\tsubq\t$%lld, %%rsp\n", (long long)mf->frame_size);
     for (int r = 0; r < R_NUM; r++)
         if (mf->saved_regs & REG_BIT(r))
-            fprintf(out, "\tmovq\t%%%s, %lld(%%rbp)\n", reg_name(r, 8),
-                    (long long)mf->saved_off[r]);
+            fprintf(out, "\tpushq\t%%%s\n", reg_name(r, 8));
     for (MBlock *b = mf->blocks; b; b = b->next) {
         print_label(e, mf, b);
         fputs(":\n", out);
