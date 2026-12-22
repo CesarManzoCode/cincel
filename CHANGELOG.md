@@ -20,6 +20,13 @@ Cambios y decisiones de cincel por versión. Las decisiones completas están en 
 - **La suite torture de GCC se corre con umbrales y omisiones con motivo, y las fallas restantes se registran.** Descartado: ocultar las pruebas que fallan. Por qué: los resultados negativos se registran, no se esconden. Efecto medido: execute 1364 de 1470 no omitidas (222 omitidas, 106 fallidas); compile 1607 de 2003.
 - **cincel construido con `-fsanitize=address,undefined` pasa sus suites.** Descartado: confiar en la ausencia de errores de memoria sin medirla. Por qué: los sanitizadores los encuentran. Efecto medido: c-testsuite y la suite propia sin ningún reporte.
 
+## 1.0.0 — 2026-12-21
+
+- **Primera versión publicada: `cincel --version` y la sección `.comment` de cada objeto dicen `cincel 1.0.0`.** Pruebas: `tests/driver/version.sh`, `tests/driver/codegen.sh` y `tests/driver/ident_comment.sh`.
+- **`-O1` y superiores optimizan con SSA, SCCP, propagación de copias, numeración de valores local, eliminación de código y almacenamientos muertos, mirilla y asignación de registros por coloreo de grafos con fusión.** Descartado: inlining, bucles y vectorización. Por qué: el contrato fija esa tubería y no busca paridad con gcc -O2. Efecto medido: la tabla de rendimiento del README, generada desde `results/measure.json`.
+- **cincel se compara contra gcc con prueba diferencial (Csmith y YARPGen) sin ninguna diferencia de salida en las semillas que compila.** Descartado: aceptar las violaciones de restricción de C11 que genera Csmith. Por qué: la sección 2.5 del contrato exige rechazarlas. Efecto medido: la tabla de suites del README; las semillas rechazadas están en `LIMITATIONS.md`.
+- **Las cifras se publican en `results/measure.json` y `results/suites.json`, de una corrida de `make results` en la máquina de César, y la sección de resultados del README se regenera desde ellos con `make readme`.** Descartado: escribir cifras a mano. Por qué: ninguna cifra se publica sin medirse. Efecto medido: la corrida no cumple todos los criterios de K3; el README muestra cuáles de sus tablas quedan en «no» o sin cifra, y `LIMITATIONS.md` registra cada paso que falló y su causa.
+
 ## [Sin publicar]
 
 ### Añadido

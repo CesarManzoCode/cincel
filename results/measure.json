@@ -1,0 +1,518 @@
+{
+ "schema": "cincel-measure/1",
+ "machine": {
+  "cpu": "AMD Ryzen 5 5600G with Radeon Graphics",
+  "kernel": "7.3.8-arch1-1",
+  "mem_kib": 15634328
+ },
+ "tools": {
+  "cincel": "cincel 1.0.0",
+  "gcc": "gcc (GCC) 16.2.1 20260810",
+  "clang": "clang version 23.1.5",
+  "tcc": "tcc version 0.9.28rc 2026-01-17 makepkg@b39cbc70 (x86_64 Linux)",
+  "as": "GNU assembler (GNU Binutils) 2.47",
+  "ld": "GNU ld (GNU Binutils) 2.47",
+  "glibc": "ldd (GNU libc) 2.44",
+  "valgrind": "valgrind-3.25.1",
+  "perf": "perf version 7.3.8-1"
+ },
+ "programs": [
+  "speedtest1",
+  "lua",
+  "zlib",
+  "bzip2",
+  "cincel"
+ ],
+ "compilers": [
+  "cincel",
+  "gcc-O0",
+  "gcc-O2",
+  "clang-O0",
+  "clang-O2",
+  "tcc"
+ ],
+ "results": {
+  "speedtest1": {
+   "cincel": {
+    "compile_s": [
+     1.602818,
+     1.643668,
+     1.528388,
+     1.494466,
+     1.509512
+    ],
+    "run_s": [
+     1.691956,
+     2.602358,
+     1.76011,
+     1.07357,
+     1.115714
+    ],
+    "binary_bytes": 1466728,
+    "compiler_maxrss_kib": 233852,
+    "binary": "build/measure/speedtest1/cincel/speedtest1"
+   },
+   "gcc-O0": {
+    "compile_s": [
+     3.539533,
+     3.426562,
+     5.919473,
+     5.905308,
+     4.80083
+    ],
+    "run_s": [
+     1.813978,
+     2.650505,
+     2.517525,
+     2.03875,
+     2.266277
+    ],
+    "binary_bytes": 1351648,
+    "compiler_maxrss_kib": 314960,
+    "binary": "build/measure/speedtest1/gcc-O0/speedtest1"
+   },
+   "gcc-O2": {
+    "compile_s": [
+     32.139281,
+     27.342945,
+     28.651641,
+     25.565623,
+     36.557069
+    ],
+    "run_s": [
+     0.942344,
+     0.873627,
+     0.902757,
+     0.707515,
+     0.775179
+    ],
+    "binary_bytes": 1289584,
+    "compiler_maxrss_kib": 374216,
+    "binary": "build/measure/speedtest1/gcc-O2/speedtest1"
+   },
+   "clang-O0": {
+    "compile_s": [
+     3.352636,
+     2.67206,
+     2.460418,
+     2.321451,
+     2.42707
+    ],
+    "run_s": [
+     1.84041,
+     1.895226,
+     1.908123,
+     1.748446,
+     1.744862
+    ],
+    "binary_bytes": 1298176,
+    "compiler_maxrss_kib": 188336,
+    "binary": "build/measure/speedtest1/clang-O0/speedtest1"
+   },
+   "clang-O2": {
+    "compile_s": [
+     16.565708,
+     15.38817,
+     17.006307,
+     20.0281,
+     17.301665
+    ],
+    "run_s": [
+     0.631363,
+     0.723128,
+     1.43313,
+     1.691984,
+     1.659149
+    ],
+    "binary_bytes": 1313856,
+    "compiler_maxrss_kib": 229888,
+    "binary": "build/measure/speedtest1/clang-O2/speedtest1"
+   },
+   "tcc": {
+    "compile_s": [
+     0.217482,
+     0.278526,
+     0.286416,
+     0.168177,
+     0.214034
+    ],
+    "run_s": [
+     2.142953,
+     3.222021,
+     3.132693,
+     3.198518,
+     3.34966
+    ],
+    "binary_bytes": 1525976,
+    "compiler_maxrss_kib": 17552,
+    "binary": "build/measure/speedtest1/tcc/speedtest1"
+   }
+  },
+  "lua": {
+   "cincel": {
+    "compile_s": [
+     1.994749,
+     1.800264,
+     1.517972,
+     1.706021,
+     1.692831
+    ],
+    "run_s": [
+     4.376463,
+     4.532451,
+     3.513494,
+     4.511285,
+     4.548045
+    ],
+    "binary_bytes": 350688,
+    "compiler_maxrss_kib": 40776,
+    "binary": "build/measure/lua/cincel/lua"
+   },
+   "gcc-O0": {
+    "compile_s": [
+     3.926713,
+     3.313437,
+     4.237605,
+     4.079078,
+     4.102763
+    ],
+    "run_s": [
+     3.363858,
+     4.396539,
+     4.514849,
+     4.270329,
+     4.147447
+    ],
+    "binary_bytes": 355192,
+    "compiler_maxrss_kib": 70260,
+    "binary": "build/measure/lua/gcc-O0/lua"
+   },
+   "gcc-O2": {
+    "compile_s": [
+     12.859294,
+     12.463942,
+     12.680915,
+     12.362062,
+     12.470403
+    ],
+    "run_s": [
+     2.268472,
+     2.274608,
+     2.33843,
+     2.040096,
+     1.919072
+    ],
+    "binary_bytes": 277360,
+    "compiler_maxrss_kib": 93056,
+    "binary": "build/measure/lua/gcc-O2/lua"
+   },
+   "clang-O0": {
+    "compile_s": [
+     2.246849,
+     2.023902,
+     1.726827,
+     1.710043,
+     1.525396
+    ],
+    "run_s": [
+     2.373658,
+     2.433189,
+     2.407325,
+     2.392652,
+     2.491396
+    ],
+    "binary_bytes": 355208,
+    "compiler_maxrss_kib": 107892,
+    "binary": "build/measure/lua/clang-O0/lua"
+   },
+   "clang-O2": {
+    "compile_s": [
+     3.761907,
+     3.860073,
+     4.01343,
+     3.683905,
+     3.671191
+    ],
+    "run_s": [
+     0.941463,
+     0.940772,
+     0.978806,
+     1.286093,
+     1.063429
+    ],
+    "binary_bytes": 285584,
+    "compiler_maxrss_kib": 127068,
+    "binary": "build/measure/lua/clang-O2/lua"
+   },
+   "tcc": {
+    "compile_s": [
+     0.144034,
+     0.147087,
+     0.145329,
+     0.144457,
+     0.146012
+    ],
+    "run_s": [
+     2.424899,
+     2.409538,
+     2.33556,
+     3.746219,
+     3.783573
+    ],
+    "binary_bytes": 384520,
+    "compiler_maxrss_kib": 17680,
+    "binary": "build/measure/lua/tcc/lua"
+   }
+  },
+  "zlib": {
+   "cincel": {
+    "error": "cincel failed to compile gzlib.c (exit 1):  declaration of function 'lseek'\n/home/cesarmanzocode/kiln/projects/cincel/repo/build/measure/src/zlib/gzlib.c:403:15: error: implicit declaration of function 'lseek'\n/home/cesarmanzocode/kiln/projects/cincel/repo/build/measure/src/zlib/gzlib.c:485:14: error: implicit declaration of function 'lseek'"
+   },
+   "gcc-O0": {
+    "error": "gcc-O0 failed to compile gzlib.c (exit 1): ction-declaration]\n   15 | #  define LSEEK lseek\n      |                 ^~~~~\n/home/cesarmanzocode/kiln/projects/cincel/repo/build/measure/src/zlib/gzlib.c:275:9: note: in expansion of macro 'LSEEK'\n  275 |         LSEEK(state->fd, 0, SEEK_END);  /* so gzoffset() is correct */\n      |         ^~~~~"
+   },
+   "gcc-O2": {
+    "error": "gcc-O2 failed to compile gzlib.c (exit 1): ction-declaration]\n   15 | #  define LSEEK lseek\n      |                 ^~~~~\n/home/cesarmanzocode/kiln/projects/cincel/repo/build/measure/src/zlib/gzlib.c:275:9: note: in expansion of macro 'LSEEK'\n  275 |         LSEEK(state->fd, 0, SEEK_END);  /* so gzoffset() is correct */\n      |         ^~~~~"
+   },
+   "clang-O0": {
+    "error": "clang-O0 failed to compile gzlib.c (exit 1): implicit-function-declaration]\n  485 |     offset = LSEEK(state->fd, 0, SEEK_CUR);\n      |              ^\n/home/cesarmanzocode/kiln/projects/cincel/repo/build/measure/src/zlib/gzlib.c:15:17: note: expanded from macro 'LSEEK'\n   15 | #  define LSEEK lseek\n      |                 ^\n5 errors generated."
+   },
+   "clang-O2": {
+    "error": "clang-O2 failed to compile gzlib.c (exit 1): implicit-function-declaration]\n  485 |     offset = LSEEK(state->fd, 0, SEEK_CUR);\n      |              ^\n/home/cesarmanzocode/kiln/projects/cincel/repo/build/measure/src/zlib/gzlib.c:15:17: note: expanded from macro 'LSEEK'\n   15 | #  define LSEEK lseek\n      |                 ^\n5 errors generated."
+   },
+   "tcc": {
+    "compile_s": [
+     0.157127,
+     0.177824,
+     0.154297,
+     0.162155,
+     0.129949
+    ],
+    "run_s": [
+     1.476492,
+     1.454124,
+     1.331525,
+     1.211034,
+     1.325638
+    ],
+    "binary_bytes": 170672,
+    "compiler_maxrss_kib": 17680,
+    "binary": "build/measure/zlib/tcc/zlib"
+   }
+  },
+  "bzip2": {
+   "cincel": {
+    "compile_s": [
+     0.371901,
+     0.450646,
+     0.501921,
+     0.589007,
+     0.704459
+    ],
+    "run_s": [
+     2.073357,
+     1.614003,
+     1.273728,
+     1.279711,
+     1.624693
+    ],
+    "binary_bytes": 157120,
+    "compiler_maxrss_kib": 27236,
+    "binary": "build/measure/bzip2/cincel/bzip2"
+   },
+   "gcc-O0": {
+    "compile_s": [
+     0.435188,
+     0.430439,
+     0.426819,
+     0.4217,
+     0.421628
+    ],
+    "run_s": [
+     1.497992,
+     1.439185,
+     1.772869,
+     1.867993,
+     2.371772
+    ],
+    "binary_bytes": 136912,
+    "compiler_maxrss_kib": 52320,
+    "binary": "build/measure/bzip2/gcc-O0/bzip2"
+   },
+   "gcc-O2": {
+    "compile_s": [
+     2.972322,
+     5.499824,
+     4.222542,
+     3.716766,
+     4.429569
+    ],
+    "run_s": [
+     2.232734,
+     1.05707,
+     2.113864,
+     1.37181,
+     1.268868
+    ],
+    "binary_bytes": 104056,
+    "compiler_maxrss_kib": 86460,
+    "binary": "build/measure/bzip2/gcc-O2/bzip2"
+   },
+   "clang-O0": {
+    "compile_s": [
+     0.745002,
+     0.492919,
+     0.44735,
+     0.507384,
+     0.382974
+    ],
+    "run_s": [
+     5.13069,
+     4.626251,
+     4.936612,
+     3.29045,
+     2.71243
+    ],
+    "binary_bytes": 124624,
+    "compiler_maxrss_kib": 101508,
+    "binary": "build/measure/bzip2/clang-O0/bzip2"
+   },
+   "clang-O2": {
+    "compile_s": [
+     2.933994,
+     5.485837,
+     4.729396,
+     4.096482,
+     5.934303
+    ],
+    "run_s": [
+     3.266439,
+     2.933564,
+     2.976203,
+     3.218905,
+     2.928103
+    ],
+    "binary_bytes": 116256,
+    "compiler_maxrss_kib": 128012,
+    "binary": "build/measure/bzip2/clang-O2/bzip2"
+   },
+   "tcc": {
+    "compile_s": [
+     0.192261,
+     0.087233,
+     0.110433,
+     0.093111,
+     0.121726
+    ],
+    "run_s": [
+     5.408895,
+     4.931494,
+     3.414332,
+     4.403547,
+     4.032287
+    ],
+    "binary_bytes": 150640,
+    "compiler_maxrss_kib": 17680,
+    "binary": "build/measure/bzip2/tcc/bzip2"
+   }
+  },
+  "cincel": {
+   "cincel": {
+    "compile_s": [
+     1.492256,
+     1.455623,
+     1.810314,
+     1.74943,
+     2.051865
+    ],
+    "run_s": [
+     5.484762,
+     5.411574,
+     6.090504,
+     5.075656,
+     4.098363
+    ],
+    "binary_bytes": 552032,
+    "compiler_maxrss_kib": 17680,
+    "binary": "build/measure/cincel/cincel/cincel"
+   },
+   "gcc-O0": {
+    "error": "gcc-O0 failed to compile parse_decl.c (exit 1): epo/build/measure/src/cincel/parse_decl.c: In function 'parse_decl':\n/home/cesarmanzocode/kiln/projects/cincel/repo/build/measure/src/cincel/parse_decl.c:1745:24: error: expected identifier before 'thread_local'\n 1745 |     if (for_init && ds.thread_local)\n      |                        ^~~~~~~~~~~~"
+   },
+   "gcc-O2": {
+    "error": "gcc-O2 failed to compile parse_decl.c (exit 1): epo/build/measure/src/cincel/parse_decl.c: In function 'parse_decl':\n/home/cesarmanzocode/kiln/projects/cincel/repo/build/measure/src/cincel/parse_decl.c:1745:24: error: expected identifier before 'thread_local'\n 1745 |     if (for_init && ds.thread_local)\n      |                        ^~~~~~~~~~~~"
+   },
+   "clang-O0": {
+    "compile_s": [
+     4.148233,
+     3.542815,
+     3.501971,
+     4.187905,
+     4.468295
+    ],
+    "run_s": [
+     7.357954,
+     7.171743,
+     6.503613,
+     7.217357,
+     6.324699
+    ],
+    "binary_bytes": 508296,
+    "compiler_maxrss_kib": 102132,
+    "binary": "build/measure/cincel/clang-O0/cincel"
+   },
+   "clang-O2": {
+    "compile_s": [
+     16.109075,
+     15.54607,
+     13.324644,
+     14.926576,
+     15.054185
+    ],
+    "run_s": [
+     3.686533,
+     3.759872,
+     3.290193,
+     3.367149,
+     3.412491
+    ],
+    "binary_bytes": 426376,
+    "compiler_maxrss_kib": 124028,
+    "binary": "build/measure/cincel/clang-O2/cincel"
+   },
+   "tcc": {
+    "compile_s": [
+     0.337232,
+     0.352177,
+     0.320914,
+     0.344727,
+     0.365693
+    ],
+    "run_s": [
+     6.081655,
+     4.80856,
+     3.31257,
+     2.929534,
+     3.807678
+    ],
+    "binary_bytes": 589440,
+    "compiler_maxrss_kib": 17680,
+    "binary": "build/measure/cincel/tcc/cincel"
+   }
+  }
+ },
+ "instructions": {
+  "status": 0,
+  "speedtest1": {
+   "cincel": 14053405821,
+   "gcc-O0": 18264202161
+  }
+ },
+ "perf_cycles_u": {
+  "status": 0,
+  "speedtest1": {
+   "cincel": 7791938710,
+   "gcc-O0": 8480664282
+  }
+ }
+}

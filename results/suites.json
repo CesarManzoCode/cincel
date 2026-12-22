@@ -1,0 +1,63 @@
+{
+ "schema": "cincel-suites/1",
+ "c_testsuite": {
+  "total": 220,
+  "pass": 213,
+  "fail": 0,
+  "skip": 7
+ },
+ "torture_execute": {
+  "total": 1692,
+  "pass": 1360,
+  "fail": 110,
+  "skip": 222
+ },
+ "torture_compile": {
+  "total": 2003,
+  "pass": 1607,
+  "fail": 396,
+  "crash": 0
+ },
+ "wacc": {
+  "chapter": 20,
+  "tests": 1135,
+  "failures": 41
+ },
+ "invalid": {
+  "total": 692,
+  "ok": 692
+ },
+ "csmith": {
+  "seeds": 5000,
+  "mismatch": 0,
+  "cincel_crash": 4103,
+  "timeouts": 10,
+  "gcc_fail": 0
+ },
+ "yarpgen": {
+  "seeds": 2000,
+  "mismatch": 0,
+  "cincel_crash": 0,
+  "oversize": 97,
+  "timeouts": 0,
+  "gcc_fail": 306
+ },
+ "projects": {
+  "sqlite": "PASS",
+  "lua": "PASS",
+  "zlib": "PASS",
+  "bzip2": "PASS",
+  "libpng": "PASS",
+  "xz": "PASS",
+  "pcre2": "PASS",
+  "libyaml": "PASS"
+ },
+ "bootstrap": {
+  "fixpoint": true,
+  "stage2_sha256": {
+   "gcc": "9b8fc111261468755e80e1deb3d2a8a834706b83d564a854c63f08253dd95641",
+   "clang": "9b8fc111261468755e80e1deb3d2a8a834706b83d564a854c63f08253dd95641",
+   "tcc": "9b8fc111261468755e80e1deb3d2a8a834706b83d564a854c63f08253dd95641"
+  }
+ }
+}
