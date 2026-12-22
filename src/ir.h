@@ -282,21 +282,39 @@ void ir_verify_data(IrData *d);
 /* ---- ssa.c: the SSA passes of -O1 (vault/CONTRACT.md, section 4.3) ---- */
 
 /* Promotes the scalar slots whose address does not escape and that are
- * not volatile to SSA registers with pruned phi nodes; marks f as SSA. */
-void ssa_build(IrFunc *f);
+ * not volatile to SSA registers with pruned phi nodes; marks f as SSA.
+ * May run again on a function in SSA, for slots that later passes freed.
+ * Returns how many slots it promoted. */
+int ssa_build(IrFunc *f);
 /* Mark-and-sweep removal of instructions whose results are never used and
- * that have no side effect; drops the slots nothing refers to. */
-void ssa_dce(IrFunc *f);
+ * that have no side effect; drops the slots nothing refers to. Returns
+ * whether it removed anything. */
+int ssa_dce(IrFunc *f);
 /* Folds branches whose outcome is known, removes unreachable blocks,
  * threads jumps through empty blocks and merges a block into its only
- * predecessor. */
-void ssa_simplify_cfg(IrFunc *f);
+ * predecessor. Returns whether it changed anything. */
+int ssa_simplify_cfg(IrFunc *f);
 /* Replaces the phi nodes by copies on the incoming edges (critical edges
  * are split), sequentialized from parallel copies; f leaves SSA. */
 void ssa_destroy(IrFunc *f);
 /* ir_verify_func plus the SSA properties: one phi operand per predecessor
  * and every use dominated by its definition. */
 void ssa_verify(IrFunc *f);
+
+/* ---- opt_*.c: the other SSA passes of -O1 (section 4.3); each returns
+ * whether it changed f ---- */
+
+/* Sparse conditional constant propagation with folding; removes the
+ * branches and blocks it proves unreachable (opt_sccp.c). */
+int opt_sccp(IrFunc *f);
+/* Copy propagation and trivial phi nodes (opt_copy.c). */
+int opt_copy_prop(IrFunc *f);
+/* Value numbering inside each block: common subexpressions and loads
+ * whose value is known (opt_vn.c). */
+int opt_value_number(IrFunc *f);
+/* Removes stores, memsets and memcpys whose bytes are never read
+ * (opt_dse.c). */
+int opt_dead_stores(IrFunc *f);
 
 /* ---- lower.c ---- */
 

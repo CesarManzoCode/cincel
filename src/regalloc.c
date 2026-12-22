@@ -35,8 +35,8 @@
  * spill code have a cost above any other node and are spilled last.
  *
  * Afterwards the moves of a register to itself that coalescing leaves are
- * removed (the minimal peephole of step 8) and the callee-saved registers
- * used go to saved_regs. Lists follow the MIR and node numbers, never
+ * removed and the callee-saved registers used go to saved_regs; the rest
+ * of step 8 is mir_peephole (opt_peep.c), which runs next. Lists follow the MIR and node numbers, never
  * addresses, so the result is deterministic. All data but the MIR is on
  * the heap and freed after each round. */
 #include "mir.h"
