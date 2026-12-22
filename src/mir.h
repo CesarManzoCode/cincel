@@ -148,6 +148,7 @@ struct MInst {
     const char *sym;  /* M_CALL */
     int call_local;   /* M_CALL to a symbol of this unit not visible outside */
     unsigned uses, defs; /* implicit physical registers */
+    int vol;          /* a volatile load or store */
 };
 
 struct MBlock {
@@ -261,7 +262,7 @@ void abi_place_params(IrFunc *f, AbiCall *out);
 /* ---- x86.c ---- */
 
 /* Selects the MIR of `f`. */
-MFunc *x86_select(IrFunc *f, int index);
+MFunc *x86_select(IrFunc *f, int index, int optimize);
 /* -O0: every virtual register lives in a stack slot (CONTRACT 4.2). */
 void x86_spill_all(MFunc *mf);
 /* Assigns frame offsets; run after register assignment. */
@@ -278,6 +279,13 @@ void mir_operand_roles(MInst *i, int pos, int *use, int *def);
 /* Whether operand `pos` of i may be a memory operand, the other one not
  * being one. */
 int mir_memory_allowed(MInst *i, int pos);
+
+/* ---- mir_fold.c ---- */
+
+/* -O1, before regalloc: constants and addresses of local symbols and frame
+ * objects become immediates and memory operands where an instruction
+ * takes them, and their definitions go when nothing reads them. */
+void mir_fold_operands(MFunc *mf);
 
 /* ---- regalloc.c ---- */
 

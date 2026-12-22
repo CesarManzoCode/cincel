@@ -359,6 +359,7 @@ static IrGlobal *global_for(Obj *o)
     g->is_func = o->kind == OBJ_FUNC;
     g->is_tls = o->is_thread_local;
     g->is_weak = find_attr(o->attrs, "weak") != NULL;
+    g->is_alias = find_attr(o->attrs, "alias") != NULL;
     if (o->kind == OBJ_VAR && (o->is_local || !o->name)) {
         /* Block-scope statics, __func__ and file-scope compound literals
          * get names no C identifier can take, numbered in source order. */

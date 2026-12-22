@@ -58,6 +58,8 @@ typedef struct Sel {
     int save_area;        /* frame object of the register save area; -1 if none */
     int scratch;          /* 16-byte frame object for x87 transfers; -1 until used */
     int cw;               /* frame object for two x87 control words; -1 until used */
+    int optimize;         /* -O1: variables of the unit through their local alias */
+    IrInst **const_def;   /* -O1, by vreg: its only definition if an IR_CONST */
 } Sel;
 
 static Sel S;
@@ -541,7 +543,9 @@ static void sel_tls_addr(IrInst *i)
 }
 
 /* Local symbols are reached directly; any other through the GOT, so that
- * the same code links into executables, PIEs and shared objects. */
+ * the same code links into executables, PIEs and shared objects. At -O1 a
+ * variable defined in the unit is reached directly too, through its local
+ * alias (ir_local_alias). */
 static void sel_global_addr(IrInst *i)
 {
     IrGlobal *g = i->sym;
@@ -549,13 +553,19 @@ static void sel_global_addr(IrInst *i)
         sel_tls_addr(i);
         return;
     }
-    if (g->is_local && fits32(i->imm)) {
-        ins2(M_LEA, 8, op_mem(MB_SYM, 0, i->imm, g->name), op_vreg(i->dst));
+    const char *name = g->name;
+    int direct = g->is_local;
+    if (S.optimize && ir_has_local_alias(g)) {
+        name = ir_local_alias(g);
+        direct = 1;
+    }
+    if (direct && fits32(i->imm)) {
+        ins2(M_LEA, 8, op_mem(MB_SYM, 0, i->imm, name), op_vreg(i->dst));
         return;
     }
-    if (g->is_local) {
+    if (direct) {
         int t = new_vreg(8);
-        ins2(M_LEA, 8, op_mem(MB_SYM, 0, 0, g->name), op_vreg(t));
+        ins2(M_LEA, 8, op_mem(MB_SYM, 0, 0, name), op_vreg(t));
         add_offset(t, i->imm);
         ins2(M_MOV, 8, op_vreg(t), op_vreg(i->dst));
         return;
@@ -940,10 +950,18 @@ static void sel_conversion(IrInst *i)
 
 /* ---- memory ---- */
 
+/* Blocks of at most this many bytes are copied with moves at -O1; longer
+ * ones, and all at -O0, with rep movsb. */
+#define INLINE_MEM_BYTES 64
+
 static void sel_memcpy(IrInst *i)
 {
     if (i->imm == 0)
         return;
+    if (S.optimize && i->imm <= INLINE_MEM_BYTES) {
+        copy_mem(op_mem(MB_VREG, i->b, 0, NULL), op_mem(MB_VREG, i->a, 0, NULL), i->imm);
+        return;
+    }
     ins2(M_MOV, 8, op_vreg(i->a), op_preg(R_RDI));
     ins2(M_MOV, 8, op_vreg(i->b), op_preg(R_RSI));
     ins2(M_MOV, 8, op_imm(i->imm), op_preg(R_RCX));
@@ -998,8 +1016,23 @@ static void sel_call(IrInst *i)
     AbiCall ac;
     abi_place_call(c, i->type, &ac);
     int *vals = arena_alloc(&fn_arena, sizeof(int) * (size_t)(c->nargs ? c->nargs : 1));
-    for (int k = 0; k < c->nargs; k++)
-        vals[k] = c->args[k].by_mem ? c->args[k].val : arg_value(&c->args[k]);
+    for (int k = 0; k < c->nargs; k++) {
+        IrArg *a = &c->args[k];
+        vals[k] = 0;
+        /* the same narrow value passed twice is widened once */
+        for (int j = 0; j < k && !a->by_mem; j++) {
+            IrArg *p = &c->args[j];
+            if (!p->by_mem && p->val == a->val && p->type == a->type &&
+                (!p->ctype) == (!a->ctype) &&
+                (!a->ctype || (type_is_integer(p->ctype) == type_is_integer(a->ctype) &&
+                               type_is_signed(p->ctype) == type_is_signed(a->ctype)))) {
+                vals[k] = vals[j];
+                break;
+            }
+        }
+        if (!vals[k])
+            vals[k] = a->by_mem ? a->val : arg_value(a);
+    }
 
     /* The argument area, 16-byte aligned at the call (ABI 3.2.2), filled
      * first: copies of large aggregates may use %rdi, %rsi and %rcx. */
@@ -1381,6 +1414,14 @@ static void sel_inst(IrInst *i)
     case IR_NEG: sel_unary(M_NEG, i); break;
     case IR_NOT: sel_unary(M_NOT, i); break;
     case IR_PADD:
+        if (S.const_def && i->b < S.f->nvregs && S.const_def[i->b] &&
+            fits32(S.const_def[i->b]->imm)) {
+            /* a constant offset: one lea, which mir_fold_operands folds
+             * into the memory operands that use the address */
+            ins2(M_LEA, 8, op_mem(MB_VREG, i->a, S.const_def[i->b]->imm, NULL),
+                 op_vreg(i->dst));
+            break;
+        }
         ins2(M_MOV, 8, op_vreg(i->a), op_vreg(i->dst));
         ins2(M_ADD, 8, op_vreg(i->b), op_vreg(i->dst));
         break;
@@ -1403,9 +1444,13 @@ static void sel_inst(IrInst *i)
         break;
     case IR_LOAD:
         move_typed(i->type, op_mem(MB_VREG, i->a, 0, NULL), op_vreg(i->dst));
+        if (i->vol && S.cur->last)
+            S.cur->last->vol = 1;
         break;
     case IR_STORE:
         move_typed(i->type, op_vreg(i->b), op_mem(MB_VREG, i->a, 0, NULL));
+        if (i->vol && S.cur->last)
+            S.cur->last->vol = 1;
         break;
     case IR_MEMCPY:
         sel_memcpy(i);
@@ -1523,9 +1568,10 @@ static void sel_entry(void)
     }
 }
 
-MFunc *x86_select(IrFunc *f, int index)
+MFunc *x86_select(IrFunc *f, int index, int optimize)
 {
     memset(&S, 0, sizeof S);
+    S.optimize = optimize;
     S.save_area = S.scratch = S.cw = -1;
     MFunc *mf = arena_alloc(&fn_arena, sizeof *mf);
     S.f = f;
@@ -1564,6 +1610,20 @@ MFunc *x86_select(IrFunc *f, int index)
         mf->blocks_tail = mb;
     }
     mf->nblocks = f->nblocks;
+    if (optimize) {
+        S.const_def = arena_alloc(&fn_arena, sizeof(IrInst *) * (size_t)(f->nvregs + 1));
+        unsigned char *ndefs = arena_alloc(&fn_arena, (size_t)(f->nvregs + 1));
+        for (IrBlock *b = f->blocks; b; b = b->next)
+            for (IrInst *i = b->first; i; i = i->next)
+                if (i->dst > 0 && i->dst < f->nvregs) {
+                    if (ndefs[i->dst] < 2)
+                        ndefs[i->dst]++;
+                    S.const_def[i->dst] = i->op == IR_CONST ? i : NULL;
+                }
+        for (int v = 1; v < f->nvregs; v++)
+            if (ndefs[v] != 1)
+                S.const_def[v] = NULL;
+    }
     for (IrBlock *b = f->blocks; b; b = b->next) {
         S.cur = S.bmap[b->id];
         if (b == f->entry)

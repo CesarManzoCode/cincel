@@ -399,9 +399,18 @@ def run(argv, cwd, timeout):
     return p.returncode, p.stderr.decode("utf-8", "replace")
 
 
+# Temporary directories that a message may name: cincel's own (mkdtemp
+# with the template cincel-XXXXXX) and the work directories of this script.
+# Their names change on every run, so a report that kept them would differ
+# between two runs of the same compiler (scripts/stage-equiv.sh compares
+# two such reports).
+TEMP_NAMES = re.compile(r"(cincel-torture-|cincel-|/tmp)[A-Za-z0-9_]{6,}(?=/)")
+
+
 def first_line(err):
     for line in err.splitlines():
         if line.strip():
+            line = TEMP_NAMES.sub(lambda m: m.group(1) + "XXXXXX", line)
             return " ".join(line.split())[:200]
     return ""
 
@@ -534,4 +543,8 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import harnesslock  # noqa: E402
+    if sys.argv[1:2] in (["execute"], ["compile"]):  # classify writes nothing under build/
+        harnesslock.hold("torture")
     sys.exit(main())

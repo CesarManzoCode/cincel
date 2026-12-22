@@ -91,4 +91,8 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import harnesslock  # noqa: E402
+    if not any(a == "--out" or a.startswith("--out=") for a in sys.argv[1:]):  # an --out of its own shares nothing
+        harnesslock.hold("csmith")
     sys.exit(main())

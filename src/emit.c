@@ -293,7 +293,8 @@ static void emit_inst(Emitter *e, MFunc *mf, MBlock *b, MInst *i)
         }
         return;
     case M_LEA:
-        print_two(e, mf, "leaq", i, 8, 8);
+        /* leal: the peephole's three-address add of 32-bit values */
+        print_two(e, mf, i->size == 4 ? "leal" : "leaq", i, i->size, i->size);
         return;
     case M_ADD: case M_SUB: case M_IMUL: case M_AND: case M_OR: case M_XOR:
     case M_CMP: case M_TEST: {
@@ -590,6 +591,8 @@ void emit_data(Emitter *e, IrData *d)
         fprintf(out, "\t.size\t%s, %lld\n", g->name, (long long)d->size);
     fprintf(out, "\t.align\t%d\n", d->align);
     fprintf(out, "%s:\n", g->name);
+    if (ir_has_local_alias(g))
+        fprintf(out, "%s:\n", ir_local_alias(g));
     if (!d->bytes) {
         if (d->size > 0)
             fprintf(out, "\t.zero\t%lld\n", (long long)d->size);

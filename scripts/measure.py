@@ -70,11 +70,16 @@ BZIP2 = os.path.join(CACHE, "bzip2-1.0.8")
 BZIP2_UNITS = ["blocksort.c", "huffman.c", "crctable.c", "randtable.c", "compress.c",
                "decompress.c", "bzlib.c", "bzip2.c"]
 
-# Same definitions for every compiler of a program (section 8).
+# Same definitions for every compiler of a program (section 8). zlib's
+# ./configure turns `#if HAVE_UNISTD_H-0` and `#if HAVE_STDARG_H-0` of
+# zconf.h into `#if 1` on Linux; the measurement compiles the pristine
+# zconf.h, so it passes both as definitions. Without HAVE_UNISTD_H, zconf.h
+# does not include <unistd.h> and gzlib.c calls lseek without a declaration,
+# which every compiler but tcc rejects.
 DEFINES = {
     "speedtest1": [],
     "lua": ["-DLUA_USE_POSIX"],
-    "zlib": [],
+    "zlib": ["-DHAVE_UNISTD_H=1", "-DHAVE_STDARG_H=1"],
     "bzip2": ["-D_FILE_OFFSET_BITS=64"],
     "cincel": [],
 }
@@ -448,4 +453,7 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import harnesslock  # noqa: E402
+    harnesslock.hold("measure")
     sys.exit(main())

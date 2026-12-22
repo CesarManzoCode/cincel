@@ -97,6 +97,8 @@ typedef struct IrGlobal {
     int is_defined;   /* defined in this unit */
     int is_tls;
     int is_weak;
+    int is_alias;     /* an alias attribute names its definition */
+    const char *local_alias; /* see ir_local_alias; NULL until asked */
 } IrGlobal;
 
 struct IrSlot {
@@ -234,6 +236,16 @@ typedef struct IrData {
 } IrData;
 
 /* ---- ir.c ---- */
+
+/* A variable defined in this unit with external linkage, not weak, not
+ * thread-local and not an alias, has a second label of the unit's own at
+ * its definition (emit_data writes it): -O1 reaches the variable through
+ * it, directly as sym(%rip), instead of through the GOT, as if it could
+ * not be interposed (see the optimization limits). Returns whether g has
+ * that label. */
+int ir_has_local_alias(IrGlobal *g);
+/* The name of that label: .Llocal. followed by the symbol name. */
+const char *ir_local_alias(IrGlobal *g);
 
 int ir_type_size(IrType t);
 int ir_type_is_int(IrType t);   /* i8 .. i64 */
