@@ -20,7 +20,7 @@ HDRS := $(wildcard src/*.h)
 # never read or run a partial object or binary.
 TMP = $@.$$$$.tmp
 
-.PHONY: all check fetch verify clean
+.PHONY: all check fetch verify measure results readme clean
 
 all: $(BUILDDIR)/cincel
 
@@ -41,6 +41,27 @@ fetch:
 # Every harness of scripts/, without network; raw outputs in build/verify/.
 verify: all
 	CINCEL=$(BUILDDIR)/cincel $(PYTHON) scripts/verify.py
+
+# Performance only (section 8): measure.json plus its instructions and
+# perf_cycles_u blocks. Their thresholds are judged by scripts/ratios.py and
+# make verify, so the exit status here is the one of the measurement.
+measure: all
+	CINCEL=$(BUILDDIR)/cincel $(PYTHON) scripts/measure.py
+	-CINCEL=$(BUILDDIR)/cincel sh scripts/instructions.sh
+	-CINCEL=$(BUILDDIR)/cincel sh scripts/perfstat.sh
+
+# make verify, then results/ from the raw outputs and the README. results/
+# and the README are written even when a step fails, so a negative result
+# is published as such; the exit status is then the one of make verify.
+results:
+	@status=0; $(MAKE) verify || status=$$?; \
+	$(PYTHON) scripts/results.py || { [ $$status -ne 0 ] || status=1; }; \
+	$(PYTHON) scripts/readme.py || { [ $$status -ne 0 ] || status=1; }; \
+	exit $$status
+
+# The README results table from results/, without measuring anything.
+readme:
+	$(PYTHON) scripts/readme.py
 
 clean:
 	rm -rf $(BUILDDIR) $(CHECK_BUILDDIR)
