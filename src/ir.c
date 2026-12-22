@@ -4,6 +4,24 @@
 
 #include <string.h>
 
+/* ---- symbols ---- */
+
+int ir_has_local_alias(IrGlobal *g)
+{
+    return g->obj && g->is_defined && !g->is_func && !g->is_local && !g->is_tls &&
+           !g->is_weak && !g->is_alias && g->name[0] != '.';
+}
+
+const char *ir_local_alias(IrGlobal *g)
+{
+    if (!g->local_alias) {
+        char *s = format(".Llocal.%s", g->name);
+        g->local_alias = intern_cstr(s);
+        free(s);
+    }
+    return g->local_alias;
+}
+
 /* ---- types and operators ---- */
 
 int ir_type_size(IrType t)

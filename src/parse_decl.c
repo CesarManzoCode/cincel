@@ -19,7 +19,7 @@ typedef struct DeclSpec {
     Token *tok; /* first token */
     StorageClass storage;
     Token *storage_tok;
-    int thread_local;
+    int is_thread_local;
     Token *thread_tok;
     int is_inline;
     int is_noreturn;
@@ -416,7 +416,7 @@ static void set_storage(DeclSpec *ds, StorageClass sc, Token *t, SpecContext ctx
         error_tok(t, "storage class specified for %s", ctx_name(ctx));
     if (ds->storage != SC_NONE)
         error_tok(t, "multiple storage classes in declaration specifiers");
-    if (ds->thread_local && sc != SC_STATIC && sc != SC_EXTERN)
+    if (ds->is_thread_local && sc != SC_STATIC && sc != SC_EXTERN)
         error_tok(t, "'_Thread_local' used with '%s'", t->text);
     ds->storage = sc;
     ds->storage_tok = t;
@@ -485,11 +485,11 @@ static int parse_declspec(DeclSpec *ds, SpecContext ctx)
             next_tok();
             if (ctx != CTX_DECL)
                 error_tok(t, "'_Thread_local' specified for %s", ctx_name(ctx));
-            if (ds->thread_local)
+            if (ds->is_thread_local)
                 error_tok(t, "duplicate '_Thread_local'");
             if (ds->storage != SC_NONE && ds->storage != SC_STATIC && ds->storage != SC_EXTERN)
                 error_tok(t, "'_Thread_local' used with '%s'", ds->storage_tok->text);
-            ds->thread_local = 1;
+            ds->is_thread_local = 1;
             ds->thread_tok = t;
             continue;
         case KW_CONST: next_tok(); ds->quals |= Q_CONST; continue;
@@ -1369,7 +1369,7 @@ static Obj *declare_function(DeclSpec *ds, Declarator *d, Type *t, int is_def)
     if (ds->storage == SC_AUTO || ds->storage == SC_REGISTER ||
         (!file && ds->storage == SC_STATIC))
         error_tok(ds->storage_tok, "invalid storage class for function '%s'", d->name);
-    if (ds->thread_local)
+    if (ds->is_thread_local)
         error_tok(ds->thread_tok, "function '%s' declared '_Thread_local'", d->name);
     if (ds->align)
         error_tok(ds->align_tok, "alignment specified for function '%s'", d->name);
@@ -1430,7 +1430,7 @@ static void declare_variable(DeclSpec *ds, Declarator *d, Type *t, Node ***tail)
     if (file && (sc == SC_AUTO || sc == SC_REGISTER))
         error_tok(ds->storage_tok, "file-scope declaration of '%s' specifies '%s'", d->name,
                   ds->storage_tok->text);
-    if (!file && ds->thread_local && sc != SC_STATIC && sc != SC_EXTERN)
+    if (!file && ds->is_thread_local && sc != SC_STATIC && sc != SC_EXTERN)
         error_tok(ds->thread_tok, "'_Thread_local' in block-scope declaration of '%s' "
                                   "requires 'static' or 'extern'", d->name);
     if (ds->is_inline || ds->is_noreturn)
@@ -1449,7 +1449,7 @@ static void declare_variable(DeclSpec *ds, Declarator *d, Type *t, Node ***tail)
                   d->name);
     if (vm && sc == SC_STATIC && t->kind == TY_ARRAY && t->is_vla)
         error_tok(d->tok, "storage size of '%s' isn't constant", d->name);
-    if (ds->thread_local && t->kind == TY_ARRAY && t->is_vla)
+    if (ds->is_thread_local && t->kind == TY_ARRAY && t->is_vla)
         error_tok(d->tok, "storage size of '%s' isn't constant", d->name);
     int align = object_alignment(ds, d, t);
 
@@ -1460,10 +1460,10 @@ static void declare_variable(DeclSpec *ds, Declarator *d, Type *t, Node ***tail)
         int first = e->tok == d->tok;
         if (first) {
             e->storage = sc;
-            e->is_thread_local = ds->thread_local;
+            e->is_thread_local = ds->is_thread_local;
             e->is_static_storage = 1;
-        } else if (e->is_thread_local != ds->thread_local) {
-            error_tok(d->tok, ds->thread_local
+        } else if (e->is_thread_local != ds->is_thread_local) {
+            error_tok(d->tok, ds->is_thread_local
                                   ? "thread-local declaration of '%s' follows non-thread-local "
                                     "declaration"
                                   : "non-thread-local declaration of '%s' follows thread-local "
@@ -1518,7 +1518,7 @@ static void declare_variable(DeclSpec *ds, Declarator *d, Type *t, Node ***tail)
     merge_attrs(v, ds->attrs);
     if (sc == SC_STATIC) {
         v->is_static_storage = 1;
-        v->is_thread_local = ds->thread_local;
+        v->is_thread_local = ds->is_thread_local;
         vec_push(&ps.prog->objs, v);
     } else {
         add_local(v);
@@ -1742,7 +1742,7 @@ static void parse_decl(Node ***tail, int for_init)
         ds.storage != SC_REGISTER && ds.storage != SC_TYPEDEF)
         error_tok(ds.storage_tok, "declaration of '%s' variable in 'for' loop initial "
                                   "declaration", ds.storage_tok->text);
-    if (for_init && ds.thread_local)
+    if (for_init && ds.is_thread_local)
         error_tok(ds.thread_tok, "'_Thread_local' in 'for' loop initial declaration");
     if (accept_punct(P_SEMI)) {
         /* A declaration must declare a declarator, a tag or enum members (6.7p2). */

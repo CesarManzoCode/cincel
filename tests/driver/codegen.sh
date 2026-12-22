@@ -54,7 +54,7 @@ cmp -s a/hola.s b/hola.s || fail "output depends on the directory"
 [ -f a/hola.o ] || fail "-c did not write hola.o"
 (cd b && "$CINCEL" -c hola.c) || fail "-c in another directory exited with $?"
 cmp -s a/hola.o b/hola.o || fail "objects differ between directories"
-grep -q 'cincel 0\.1\.0' a/hola.o || fail "the object does not name cincel"
+grep -q 'cincel 1\.0\.0' a/hola.o || fail "the object does not name cincel"
 
 TMPDIR="$tmp/t" "$CINCEL" a/hola.c -o hola || fail "linking exited with $?"
 [ "$(./hola)" = "hola 6" ] || fail "./hola printed '$(./hola)'"

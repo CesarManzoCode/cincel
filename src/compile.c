@@ -112,8 +112,10 @@ static void gen_func(IrFunc *f, void *ctx)
 {
     Codegen *cg = ctx;
     optimize(f, cg->opt);
-    MFunc *mf = x86_select(f, cg->nfuncs++);
-    if (cg->opt->opt_level != 0 && !ir_calls_returns_twice(f)) {
+    int opt_regs = cg->opt->opt_level != 0 && !ir_calls_returns_twice(f);
+    MFunc *mf = x86_select(f, cg->nfuncs++, opt_regs);
+    if (opt_regs) {
+        mir_fold_operands(mf);
         regalloc(mf);
         mir_peephole(mf);
     } else {

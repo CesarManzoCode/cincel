@@ -21,6 +21,9 @@
  * Comparisons with zero. cmp $0, %reg becomes test %reg, %reg, which sets
  * every flag the same way.
  *
+ * Adds. A move followed by an add to its destination becomes one lea
+ * (peep_lea).
+ *
  * Jumps. A jump or conditional jump to a block that only jumps elsewhere
  * goes straight there; jcc L; jmp L becomes jmp L; jcc next; jmp L becomes
  * the inverse jcc L; a jump to the block laid out next is removed (the
@@ -246,6 +249,49 @@ static void peep_block(MBlock *b)
     }
 }
 
+/* ---- three-address adds ---- */
+
+static int reads_flags(MInst *i)
+{
+    return i && (i->op == M_SETCC || i->op == M_JCC);
+}
+
+/* `mov %a, %d; add %b, %d` becomes `lea (%a,%b), %d`, and `mov %a, %d;
+ * add $k, %d` (or sub $k) becomes `lea k(%a), %d`, at 32 and 64 bits: the
+ * copy goes, and lea leaves the flags alone, which no instruction after
+ * an add of the selector reads (it is checked anyway). */
+static void peep_lea(MBlock *b)
+{
+    MInst *next;
+    for (MInst *i = b->first; i && i->next; i = next) {
+        next = i->next;
+        MInst *j = i->next;
+        if (i->op != M_MOV || (i->size != 4 && i->size != 8) || !is_gpr(&i->ops[0]) ||
+            !is_gpr(&i->ops[1]) || i->ops[0].reg == i->ops[1].reg || i->uses || i->defs)
+            continue;
+        if ((j->op != M_ADD && j->op != M_SUB) || j->size != i->size || !is_gpr(&j->ops[1]) ||
+            j->ops[1].reg != i->ops[1].reg || j->uses || j->defs || reads_flags(j->next))
+            continue;
+        MOperand *s = &j->ops[0];
+        MOperand m = {0};
+        m.kind = MO_MEM;
+        m.base_kind = MB_PREG;
+        m.base = i->ops[0].reg;
+        m.index = -1;
+        m.scale = 1;
+        if (j->op == M_ADD && is_gpr(s) && s->reg != j->ops[1].reg)
+            m.index = s->reg;
+        else if (s->kind == MO_IMM && !s->sym && s->imm > INT32_MIN && s->imm <= INT32_MAX)
+            m.disp = j->op == M_ADD ? s->imm : -s->imm;
+        else
+            continue;
+        j->op = M_LEA;
+        j->ops[0] = m;
+        next = j;
+        unlink_minst(b, i);
+    }
+}
+
 /* ---- jumps ---- */
 
 static MBlock *final_target(MBlock *t)
@@ -318,8 +364,10 @@ static void count_saved(MFunc *mf)
 
 void mir_peephole(MFunc *mf)
 {
-    for (MBlock *b = mf->blocks; b; b = b->next)
+    for (MBlock *b = mf->blocks; b; b = b->next) {
         peep_block(b);
+        peep_lea(b);
+    }
     peep_jumps(mf);
     count_saved(mf);
 }
