@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define CINCEL_VERSION "0.1.0"
+#define CINCEL_VERSION "1.0.0"
 
 #define EXIT_ERROR 1
 #define EXIT_INTERNAL 70

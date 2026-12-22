@@ -33,7 +33,7 @@ cp a/hola.c b/hola.c || exit 1
 s=a/hola.s
 [ -f "$s" ] || fail "-S did not write hola.s"
 grep -q '^[[:space:]]*\.file[[:space:]]*"hola\.c"' "$s" || fail "no .file with the name as given"
-grep -q '^[[:space:]]*\.ident[[:space:]]*"cincel 0\.1\.0"' "$s" || fail "no .ident"
+grep -q '^[[:space:]]*\.ident[[:space:]]*"cincel 1\.0\.0"' "$s" || fail "no .ident"
 grep -q '\.note\.GNU-stack,"",@progbits' "$s" || fail "no GNU-stack note"
 grep -q '^[[:space:]]*\.globl[[:space:]]*main' "$s" || fail "main is not global"
 grep -q '^[[:space:]]*\.type[[:space:]]*main, @function' "$s" || fail "main has no type"
