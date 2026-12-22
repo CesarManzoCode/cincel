@@ -38,6 +38,8 @@ STEPS = [
     ("stage-equiv", ["sh", "scripts/stage-equiv.sh"]),
     ("determinism", ["sh", "scripts/determinism.sh"]),
     ("sanitize", ["sh", "scripts/sanitize.sh"]),
+    ("csmith", [sys.executable, "scripts/csmith.py"]),
+    ("yarpgen", [sys.executable, "scripts/yarpgen.py"]),
 ]
 
 
