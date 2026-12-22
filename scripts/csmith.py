@@ -6,8 +6,8 @@
                               [--compile-timeout S] [--run-timeout S]
 
 For each seed N of 1..5000: `csmith --seed N --no-packed-struct -o p.c`,
-compiled with `$CINCEL -O1 -w -I<runtime>` and with `gcc -O0 -w -I<runtime>`
-(120 s each), both binaries run with 10 s each. Every process runs with an
+compiled with `$CINCEL -O1 -w -fpermissive -I<runtime>` and with
+`gcc -O0 -w -I<runtime>` (120 s each), both binaries run with 10 s each. Every process runs with an
 RLIMIT_AS of 2 GiB. The classification is the one of scripts/difftest.py.
 
 Prints `CSMITH seeds=S mismatch=M cincel_crash=C timeouts=T gcc_fail=G` and
@@ -35,6 +35,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import difftest as dt  # noqa: E402
 
 SEEDS = "1-5000"
+# Csmith's code compares pointers to distinct types and assigns between
+# incompatible pointers, which gcc only warns about; -fpermissive turns them
+# into warnings in cincel too (CONTRACT section 7 and D29).
+CINCEL_FLAGS = ["-fpermissive"]
 HEADER = ["seed", "status", "detail"]
 
 
@@ -76,7 +80,8 @@ def main():
             if not g.ok or not os.path.isfile(os.path.join(work, "p.c")):
                 return (seed, "gcc_fail", "csmith: " + g.describe())
             status, detail, _, outputs = dt.compare(work, ["p.c"], args.gcc, cincel, flags,
-                                                    args.compile_timeout, args.run_timeout)
+                                                    args.compile_timeout, args.run_timeout,
+                                                    CINCEL_FLAGS)
             if status in ("mismatch", "cincel_crash"):
                 dest = dt.save_discrepancy(out_dir, "csmith", seed, work, ["p.c"], outputs)
                 detail += " (saved in %s)" % dest

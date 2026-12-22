@@ -179,9 +179,10 @@ def build_generator(name, exe_rel, needs):
 
 # ------------------------------------------------------------------ one seed
 
-def compare(work, sources, gcc, cincel, flags, compile_timeout, run_timeout):
+def compare(work, sources, gcc, cincel, flags, compile_timeout, run_timeout, cincel_flags=()):
     """Compiles sources (relative to work) with gcc -O0 and cincel -O1 and
-    runs both binaries. Returns (status, detail, rss_kib, outputs) where
+    runs both binaries. `flags` go to both compilers, `cincel_flags` only to
+    cincel (Csmith passes -fpermissive, CONTRACT section 7). Returns (status, detail, rss_kib, outputs) where
     outputs maps a name to bytes for saving a discrepancy."""
     rss = 0
     outputs = {}
@@ -189,7 +190,7 @@ def compare(work, sources, gcc, cincel, flags, compile_timeout, run_timeout):
     rss = max(rss, g.rss_kib)
     if not g.ok:
         return "gcc_fail", "gcc compile: " + g.describe(), rss, outputs
-    c = run([cincel, "-O1", "-w"] + flags + sources + ["-o", "cincel.exe"], work, compile_timeout)
+    c = run([cincel, "-O1", "-w"] + list(cincel_flags) + flags + sources + ["-o", "cincel.exe"], work, compile_timeout)
     rss = max(rss, c.rss_kib)
     outputs["cincel.stderr"] = c.err
     if not c.ok:
