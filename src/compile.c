@@ -18,21 +18,47 @@ static void check_ir(IrFunc *f, const Options *opt)
         ir_verify_func(f);
 }
 
+/* Rounds of steps 2 to 5 of section 4.3 at most; a round that changes
+ * nothing ends the loop earlier. */
+#define OPT_ROUNDS 4
+
 /* The SSA part of the -O1 pipeline (section 4.3, D03), which every level
- * but -O0 runs: promotion, dead code, control flow simplification and dead
- * code again (folded branches leave their conditions unused). A function
- * that calls setjmp or a relative stays as at -O0: its locals must keep
- * their memory across the second return. Returns whether f is in SSA. */
+ * but -O0 runs, in the order of the contract: promotion to SSA (step 1),
+ * then rounds of SCCP (2), copy propagation (3), value numbering (4),
+ * dead stores, dead code and control flow simplification (5). A round
+ * after the first starts by promoting again, because removing a branch or
+ * a store can leave a slot whose address no longer escapes. With
+ * -fverify-ssa the verifier runs after every pass. A function that calls
+ * setjmp or a relative stays as at -O0: its locals must keep their memory
+ * across the second return. Returns whether f is in SSA. */
 static int optimize_ssa(IrFunc *f, const Options *opt)
 {
     if (opt->opt_level == 0 || ir_calls_returns_twice(f))
         return 0;
     ssa_build(f);
     check_ir(f, opt);
-    ssa_dce(f);
-    check_ir(f, opt);
-    ssa_simplify_cfg(f);
-    check_ir(f, opt);
+    for (int round = 0; round < OPT_ROUNDS; round++) {
+        int changed = 0;
+        if (round > 0) {
+            changed |= ssa_build(f) > 0;
+            check_ir(f, opt);
+        }
+        changed |= opt_sccp(f);
+        check_ir(f, opt);
+        changed |= opt_copy_prop(f);
+        check_ir(f, opt);
+        changed |= opt_value_number(f);
+        check_ir(f, opt);
+        changed |= opt_dead_stores(f);
+        check_ir(f, opt);
+        changed |= ssa_dce(f);
+        check_ir(f, opt);
+        changed |= ssa_simplify_cfg(f);
+        check_ir(f, opt);
+        if (!changed)
+            break;
+    }
+    /* folded branches leave their conditions unused */
     ssa_dce(f);
     check_ir(f, opt);
     return 1;
@@ -77,7 +103,8 @@ typedef struct Codegen {
     const Options *opt;
 } Codegen;
 
-/* -O1 runs the optimizer and the register allocator; at -O0, and in a
+/* -O1 runs the optimizer, the register allocator and the peephole pass
+ * (section 4.3, steps 7 and 8); at -O0, and in a
  * function that calls setjmp or a relative (whose locals must survive the
  * second return in memory, as optimize_ssa says), every virtual register
  * lives in a stack slot. */
@@ -86,10 +113,12 @@ static void gen_func(IrFunc *f, void *ctx)
     Codegen *cg = ctx;
     optimize(f, cg->opt);
     MFunc *mf = x86_select(f, cg->nfuncs++);
-    if (cg->opt->opt_level != 0 && !ir_calls_returns_twice(f))
+    if (cg->opt->opt_level != 0 && !ir_calls_returns_twice(f)) {
         regalloc(mf);
-    else
+        mir_peephole(mf);
+    } else {
         x86_spill_all(mf);
+    }
     x86_layout_frame(mf);
     emit_func(cg->emitter, mf);
 }

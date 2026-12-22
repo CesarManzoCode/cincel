@@ -286,6 +286,13 @@ int mir_memory_allowed(MInst *i, int pos);
  * callee-saved registers used in saved_regs (CONTRACT 4.3, step 7). */
 void regalloc(MFunc *mf);
 
+/* ---- opt_peep.c ---- */
+
+/* -O1, after regalloc: redundant moves and repeated loads of frame
+ * locations, cmp $0 into test, jumps to the next block and through blocks
+ * that only jump (CONTRACT 4.3, step 8). */
+void mir_peephole(MFunc *mf);
+
 /* ---- emit.c ---- */
 
 typedef struct Emitter Emitter;

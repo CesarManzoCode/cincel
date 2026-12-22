@@ -792,7 +792,7 @@ static void ensure_entry_without_preds(IrFunc *f)
     renumber_blocks(f);
 }
 
-void ssa_build(IrFunc *f)
+int ssa_build(IrFunc *f)
 {
     ensure_entry_without_preds(f);
     Promote P;
@@ -801,7 +801,7 @@ void ssa_build(IrFunc *f)
     f->is_ssa = 1;
     find_vars(&P);
     if (P.nvars == 0)
-        return;
+        return 0;
     cfg_edges(&P.g, f);
     cfg_rpo(&P.g, f);
     cfg_dominators(&P.g, f);
@@ -816,10 +816,15 @@ void ssa_build(IrFunc *f)
     for (IrBlock *b = f->blocks; b; b = b->next)
         for (IrInst *i = b->first; is_phi(i); i = i->next)
             i->slot = NULL;
+    /* On a second promotion the phi nodes already there were skipped by
+     * renaming: their operands that read a removed load now read its
+     * value. */
+    repl_apply(&P.repl, f);
     unsigned char *drop = arena_alloc(&fn_arena, (size_t)(f->nslots + 1));
     for (IrSlot *s = f->slots; s; s = s->next)
         drop[s->id] = P.var_of_slot[s->id] >= 0;
     drop_slots(f, drop);
+    return P.nvars;
 }
 
 /* ---- dead code elimination ---- */
@@ -859,7 +864,7 @@ static void dce_use(int *use, void *ctx)
     }
 }
 
-void ssa_dce(IrFunc *f)
+int ssa_dce(IrFunc *f)
 {
     if (!f->is_ssa)
         internal_error("function '%s': dead code elimination outside SSA", f->sym->name);
@@ -884,6 +889,7 @@ void ssa_dce(IrFunc *f)
     }
     vec_free(&d.work);
 
+    int changed = 0;
     unsigned char *used = arena_alloc(&fn_arena, (size_t)(f->nslots + 1));
     for (IrBlock *b = f->blocks; b; b = b->next) {
         IrInst *next;
@@ -891,6 +897,7 @@ void ssa_dce(IrFunc *f)
             next = i->next;
             if (!i->mark) {
                 unlink_inst(b, i);
+                changed = 1;
                 continue;
             }
             i->mark = 0;
@@ -902,9 +909,12 @@ void ssa_dce(IrFunc *f)
         if (f->params[k].by_mem)
             used[f->params[k].slot->id] = 1;
     unsigned char *drop = arena_alloc(&fn_arena, (size_t)(f->nslots + 1));
-    for (IrSlot *s = f->slots; s; s = s->next)
+    for (IrSlot *s = f->slots; s; s = s->next) {
         drop[s->id] = !used[s->id];
+        changed |= drop[s->id];
+    }
     drop_slots(f, drop);
+    return changed;
 }
 
 /* ---- control flow simplification ---- */
@@ -1082,10 +1092,11 @@ static int merge_blocks(IrFunc *f, Repl *r)
     return 1;
 }
 
-void ssa_simplify_cfg(IrFunc *f)
+int ssa_simplify_cfg(IrFunc *f)
 {
     Repl r;
     repl_init(&r, f);
+    int any = 0;
     for (int changed = 1; changed;) {
         changed = 0;
         changed |= fold_branches(f);
@@ -1096,8 +1107,10 @@ void ssa_simplify_cfg(IrFunc *f)
         changed |= remove_unreachable(f);
         changed |= merge_blocks(f, &r);
         repl_apply(&r, f);
+        any |= changed;
     }
     renumber_blocks(f);
+    return any;
 }
 
 /* ---- leaving SSA ---- */

@@ -4,8 +4,9 @@
  *
  * Every entity names its section, so the output follows the order of the
  * source and nothing depends on what came before. Block labels are
- * .LBB<function>_<block> and jump tables .LJT<function>_<n>; both are local
- * to the unit and never reach the symbol table. */
+ * .LBB<function>_<block>, printed only for blocks that a jump or a jump
+ * table reaches, and jump tables .LJT<function>_<n>; both are local to the
+ * unit and never reach the symbol table. */
 #include "mir.h"
 
 #include <string.h>
@@ -490,12 +491,28 @@ void emit_func(Emitter *e, MFunc *mf)
     for (int r = 0; r < R_NUM; r++)
         if (mf->saved_regs & REG_BIT(r))
             fprintf(out, "\tpushq\t%%%s\n", reg_name(r, 8));
+    /* Only blocks that something jumps to get a label. */
+    int maxid = 0;
+    for (MBlock *b = mf->blocks; b; b = b->next)
+        if (b->id > maxid)
+            maxid = b->id;
+    unsigned char *target = xcalloc((size_t)maxid + 1, 1);
+    for (MBlock *b = mf->blocks; b; b = b->next)
+        for (MInst *i = b->first; i; i = i->next)
+            if ((i->op == M_JMP || i->op == M_JCC) && i->target)
+                target[i->target->id] = 1;
+    for (size_t k = 0; k < mf->tables.len; k++)
+        for (int64_t j = 0; j < mf->tables.data[k]->n; j++)
+            target[mf->tables.data[k]->targets[j]->id] = 1;
     for (MBlock *b = mf->blocks; b; b = b->next) {
-        print_label(e, mf, b);
-        fputs(":\n", out);
+        if (target[b->id]) {
+            print_label(e, mf, b);
+            fputs(":\n", out);
+        }
         for (MInst *i = b->first; i; i = i->next)
             emit_inst(e, mf, b, i);
     }
+    free(target);
     fprintf(out, "\t.size\t%s, .-%s\n", g->name, g->name);
 
     if (mf->tables.len) {
