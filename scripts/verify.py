@@ -3,12 +3,16 @@
 
 Each step's standard output and error go to build/verify/<step>.log; the
 maximum resident memory of its process tree (os.wait4) goes to
-build/verify/maxrss.tsv (`paso`, `max_rss_kib`). Prints one line per step
-with its exit status. Exits 0 only if every step exits 0.
+build/verify/maxrss.tsv (`paso`, `max_rss_kib`) and its exit status to
+build/verify/status.tsv (`paso`, `status`), which scripts/results.py reads.
+Both files are rewritten after every step, so a later step (memory) sees
+the earlier ones; with --only, the rows of the steps not run are kept.
+Prints one line per step with its exit status. Exits 0 only if every step
+exits 0.
 
     python3 scripts/verify.py [--only STEP ...] [--list]
 
-Later mini sprints add their steps to STEPS, in the order of section 6.
+STEPS has every step of K1 to K3, in the order of section 6.
 """
 
 import argparse
@@ -26,6 +30,7 @@ STEPS = [
     ("cc-interface", ["sh", "scripts/cc-interface.sh"]),
     ("c-testsuite", ["sh", "scripts/c-testsuite.sh"]),
     ("wacc-18", ["sh", "scripts/wacc.sh", "18", "--extra-credit"]),
+    ("wacc-20", ["sh", "scripts/wacc.sh", "20"]),
     ("invalid", [sys.executable, "scripts/invalid.py"]),
     ("independence", ["sh", "scripts/independence.sh"]),
     ("torture-execute", [sys.executable, "scripts/torture.py", "execute"]),
@@ -40,6 +45,11 @@ STEPS = [
     ("sanitize", ["sh", "scripts/sanitize.sh"]),
     ("csmith", [sys.executable, "scripts/csmith.py"]),
     ("yarpgen", [sys.executable, "scripts/yarpgen.py"]),
+    ("measure", [sys.executable, "scripts/measure.py"]),
+    ("ratios", [sys.executable, "scripts/ratios.py", "build/measure/measure.json"]),
+    ("instructions", ["sh", "scripts/instructions.sh", "build/measure/measure.json"]),
+    ("perfstat", ["sh", "scripts/perfstat.sh", "build/measure/measure.json"]),
+    ("memory", [sys.executable, "scripts/memory.py"]),
 ]
 
 
@@ -49,6 +59,33 @@ def describe(status):
     if status == 77:
         return "77 (missing tool or permission)"
     return str(status)
+
+
+MAXRSS_HEADER = ["paso", "max_rss_kib"]
+STATUS_HEADER = ["paso", "status"]
+
+
+def read_rows(path, header):
+    """Rows of a two-column TSV as an ordered dict; {} if it does not exist."""
+    rows = {}
+    if os.path.isfile(path):
+        with open(path) as f:
+            for line in f:
+                cols = line.rstrip("\n").split("\t")
+                if len(cols) == 2 and cols != header:
+                    rows[cols[0]] = cols[1]
+    return rows
+
+
+def write_rows(path, header, rows):
+    """Writes the TSV in the order of STEPS, through a temporary file."""
+    order = [n for n, _ in STEPS if n in rows] + sorted(n for n in rows if n not in dict(STEPS))
+    tmp = path + ".tmp"
+    with open(tmp, "w") as out:
+        out.write("\t".join(header) + "\n")
+        for name in order:
+            out.write("%s\t%s\n" % (name, rows[name]))
+    os.replace(tmp, path)
 
 
 def run_step(name, argv, env):
@@ -95,21 +132,28 @@ def main():
         env["CINCEL"] = os.path.abspath(cincel)
 
     os.makedirs(VERIFY, exist_ok=True)
+    maxrss_tsv = os.path.join(VERIFY, "maxrss.tsv")
+    status_tsv = os.path.join(VERIFY, "status.tsv")
+    rss_rows, status_rows = {}, {}
+    if args.only:
+        rss_rows = read_rows(maxrss_tsv, MAXRSS_HEADER)
+        status_rows = read_rows(status_tsv, STATUS_HEADER)
+    else:
+        for path in (maxrss_tsv, status_tsv):
+            if os.path.exists(path):
+                os.remove(path)
     failed = []
-    rows = []
     for name, argv in selected:
         status, maxrss, seconds = run_step(name, argv, env)
-        rows.append((name, maxrss))
+        rss_rows[name] = str(maxrss)
+        status_rows[name] = str(status)
+        write_rows(maxrss_tsv, MAXRSS_HEADER, rss_rows)
+        write_rows(status_tsv, STATUS_HEADER, status_rows)
         verdict = "PASS" if status == 0 else "FAIL"
         print("%s %s (exit %s, %.1f s, %d KiB)" % (verdict, name, describe(status), seconds, maxrss),
               flush=True)
         if status != 0:
             failed.append(name)
-
-    with open(os.path.join(VERIFY, "maxrss.tsv"), "w") as out:
-        out.write("paso\tmax_rss_kib\n")
-        for name, maxrss in rows:
-            out.write("%s\t%d\n" % (name, maxrss))
 
     if failed:
         print("verify: %d of %d steps failed: %s" % (len(failed), len(selected), " ".join(failed)))

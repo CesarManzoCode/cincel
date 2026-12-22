@@ -59,18 +59,29 @@ Reproducir las cifras (necesita gcc, clang, tcc, valgrind, tcl, cmake y perf; la
 
 ```sh
 make fetch           # descarga las versiones fijadas a .cache/ y verifica sus huellas
-make verify          # corre todas las suites sin red
-make measure         # mide rendimiento en esta máquina
-make results         # verify + measure, copia a results/ y regenera la tabla de abajo
+make verify          # corre todas las suites sin red, incluida la medición
+make measure         # solo la medición de rendimiento (build/measure/measure.json)
+make results         # verify, escribe results/ desde las salidas crudas y regenera la tabla de abajo
+make readme          # regenera la tabla de abajo desde results/ sin medir nada
+sh scripts/offline.sh  # make verify dentro de `unshare -rn`, sin red
 ```
 
 ## Resultados
 
-Medidos en un AMD Ryzen 5 5600G (6 núcleos, 12 hilos, 14 GiB) con Arch Linux. La tabla se regenera desde `results/` con `make readme`.
+Todo lo que sigue sale de `results/measure.json` y `results/suites.json`, que escribe `make results`; la tabla se regenera con `make readme`, y la máquina y las versiones de las herramientas figuran en ella.
 
 <!-- results:begin -->
 Sin resultados todavía: se publican al cerrar K3.
 <!-- results:end -->
+
+## Listados públicos
+
+cincel deja listo lo necesario para aparecer en los listados públicos de compiladores:
+
+- c-testsuite: el runner está en [`scripts/c-testsuite/cincel`](scripts/c-testsuite/cincel) y el archivo de omisiones, con el motivo de cada una, en [`scripts/c-testsuite/cincel.skip`](scripts/c-testsuite/cincel.skip); ambos están pensados para proponerse en `runners/single-exec/` del repositorio de c-testsuite.
+- Compiler Explorer: la solicitud para agregar cincel como compilador.
+
+La propuesta a c-testsuite y la solicitud a Compiler Explorer están pendientes de enviarse.
 
 ## Licencia
 
