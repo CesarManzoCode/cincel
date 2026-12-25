@@ -13,13 +13,16 @@
  * another one trivial), and visits blocks and instructions in layout
  * order. Copies of aggregates in memory are then removed where the two
  * slots already hold the same bytes, and forwarded to their readers (see
- * opt_remove_redundant_copies and opt_forward_aggregates below). */
+ * opt_remove_redundant_copies and opt_forward_aggregates below). Before
+ * all that, copies between scalar variables in memory are propagated (see
+ * propagate_memory_copies at the end). */
 #include "opt.h"
 
 #include <string.h>
 
 int opt_forward_aggregates(IrFunc *f);
 int opt_remove_redundant_copies(IrFunc *f);
+static int propagate_memory_copies(IrFunc *f);
 
 typedef Vec(int) IntVec_;
 
@@ -69,7 +72,7 @@ int opt_copy_prop(IrFunc *f)
     Copies c;
     c.n = f->nvregs;
     c.to = arena_alloc(&fn_arena, sizeof(int) * (size_t)(c.n + 1));
-    int any = 0;
+    int any = propagate_memory_copies(f);
     for (int changed = 1; changed;) {
         changed = 0;
         for (IrBlock *b = f->blocks; b; b = b->next) {
@@ -497,4 +500,287 @@ int opt_remove_redundant_copies(IrFunc *f)
     free(out);
     free(p);
     return removed;
+}
+
+/* ---- copies between scalar variables in memory ---- */
+
+/* Copy propagation of variables that stay in memory (static and global
+ * variables, slots whose address escapes): a forward data flow over the
+ * blocks of facts {A, B, n}: the n bytes at locations A and B hold the
+ * same value, because the value just stored to A is the one known to be
+ * at B (stored there or loaded from there earlier in the block, or the
+ * same constant) and neither has been written since. The fact holds at
+ * the start of a block when it holds at the end of every predecessor,
+ * whatever value the two locations hold on each path (`x = y` on both
+ * branches of an if, with y set to a different value on each).
+ *
+ * Inside a block the value last stored to or loaded from each location is
+ * known; a load of B where {A, B, n} holds and the value at A is known,
+ * of the same type, becomes a copy of that value, which the scan above
+ * then propagates. Only locations with a slot or a symbol as their base
+ * take part; a write that may touch A or B (opt.h memory model: stores,
+ * memcpy, memset, calls for symbols and escaped slots, va_list work, the
+ * stack pointer) ends the fact and the known values it may touch. */
+
+#define MAX_MEM_PAIRS 512
+#define MAX_MEM_KNOWN 64
+
+typedef struct MemPairs {
+    int n;
+    Loc a[MAX_MEM_PAIRS], b[MAX_MEM_PAIRS];
+    int64_t size[MAX_MEM_PAIRS];
+} MemPairs;
+
+typedef struct MemKnown {
+    Loc loc;
+    IrType type;
+    int val;
+} MemKnown;
+
+typedef struct MemFlow {
+    IrFunc *f;
+    Fwd w; /* defs and ndefs, for may_write */
+    unsigned char *escaped;
+    MemPairs *p;
+    int collect; /* add generated facts to p instead of looking them up */
+    MemKnown known[MAX_MEM_KNOWN];
+    int nknown;
+} MemFlow;
+
+static int loc_eq(const Loc *x, const Loc *y)
+{
+    if (x->kind != y->kind || x->off != y->off)
+        return 0;
+    switch (x->kind) {
+    case LOC_SLOT: return x->slot == y->slot;
+    case LOC_GLOBAL: return x->sym == y->sym;
+    default: return x->ptr == y->ptr;
+    }
+}
+
+static int loc_before(const Loc *x, const Loc *y)
+{
+    if (x->kind != y->kind)
+        return x->kind < y->kind;
+    if (x->kind == LOC_SLOT && x->slot != y->slot)
+        return x->slot < y->slot;
+    if (x->kind == LOC_GLOBAL && x->sym != y->sym)
+        return strcmp(x->sym->name, y->sym->name) < 0;
+    return x->off < y->off;
+}
+
+static int mem_pair_index(const MemPairs *p, const Loc *x, const Loc *y, int64_t n)
+{
+    for (int k = 0; k < p->n; k++)
+        if (p->size[k] == n && ((loc_eq(&p->a[k], x) && loc_eq(&p->b[k], y)) ||
+                                (loc_eq(&p->a[k], y) && loc_eq(&p->b[k], x))))
+            return k;
+    return -1;
+}
+
+/* Whether vregs u and v hold the same value: one vreg, or two constants
+ * of one type and value. */
+static int same_value(MemFlow *m, int u, int v)
+{
+    if (u == v)
+        return u > 0;
+    if (u <= 0 || v <= 0 || u >= m->w.ndefs || v >= m->w.ndefs)
+        return 0;
+    IrInst *du = m->w.defs[u], *dv = m->w.defs[v];
+    if (!du || !dv || du->op != dv->op || du->type != dv->type)
+        return 0;
+    if (du->op == IR_CONST)
+        return du->imm == dv->imm;
+    if (du->op == IR_FCONST)
+        return memcmp(&du->fimm, &dv->fimm, sizeof du->fimm) == 0;
+    return 0;
+}
+
+static int tracked_loc(const Loc *l)
+{
+    return l->kind == LOC_SLOT || l->kind == LOC_GLOBAL;
+}
+
+/* Ends the facts and known values that i may write. */
+static void mem_kill(MemFlow *m, uint64_t *set, IrInst *i)
+{
+    switch (i->op) {
+    case IR_STORE: case IR_MEMCPY: case IR_MEMSET: case IR_CALL: case IR_VA_START:
+    case IR_VA_ARG: case IR_VA_COPY: case IR_ALLOCA: case IR_SP_RESTORE:
+        break;
+    default:
+        return;
+    }
+    if (set)
+        for (int k = 0; k < m->p->n; k++)
+            if ((set[k / 64] >> (k % 64) & 1) &&
+                (may_write(&m->w, i, &m->p->a[k], m->p->size[k], m->escaped) ||
+                 may_write(&m->w, i, &m->p->b[k], m->p->size[k], m->escaped)))
+                set[k / 64] &= ~((uint64_t)1 << (k % 64));
+    int n = 0;
+    for (int k = 0; k < m->nknown; k++)
+        if (!may_write(&m->w, i, &m->known[k].loc, ir_type_size(m->known[k].type),
+                       m->escaped))
+            m->known[n++] = m->known[k];
+    m->nknown = n;
+}
+
+static void mem_learn(MemFlow *m, Loc l, IrType t, int val)
+{
+    if (m->nknown == MAX_MEM_KNOWN)
+        return;
+    m->known[m->nknown].loc = l;
+    m->known[m->nknown].type = t;
+    m->known[m->nknown].val = val;
+    m->nknown++;
+}
+
+/* Applies i to set (NULL while collecting); returns the value a load i
+ * may be replaced with, or 0. */
+static int mem_transfer(MemFlow *m, uint64_t *set, IrInst *i)
+{
+    if (i->op == IR_LOAD && !i->vol) {
+        Loc l = opt_loc(m->w.defs, m->w.ndefs, i->a);
+        if (!tracked_loc(&l))
+            return 0;
+        int64_t n = ir_type_size(i->type);
+        for (int k = 0; k < m->nknown; k++)
+            if (loc_eq(&m->known[k].loc, &l) && m->known[k].type == i->type)
+                return 0; /* value numbering reuses it */
+        if (set)
+            for (int k = 0; k < m->nknown; k++) {
+                MemKnown *e = &m->known[k];
+                int q = e->type == i->type ? mem_pair_index(m->p, &e->loc, &l, n) : -1;
+                if (q >= 0 && (set[q / 64] >> (q % 64) & 1) &&
+                    m->f->vreg_types[e->val] == i->type) {
+                    int v = e->val;
+                    mem_learn(m, l, i->type, i->dst);
+                    return v;
+                }
+            }
+        mem_learn(m, l, i->type, i->dst);
+        return 0;
+    }
+    if (i->op == IR_STORE && !i->vol) {
+        Loc l = opt_loc(m->w.defs, m->w.ndefs, i->a);
+        mem_kill(m, set, i);
+        if (!tracked_loc(&l))
+            return 0;
+        int64_t n = ir_type_size(i->type);
+        for (int k = 0; k < m->nknown; k++) {
+            MemKnown *e = &m->known[k];
+            if (e->type != i->type || loc_eq(&e->loc, &l) || !same_value(m, e->val, i->b))
+                continue;
+            int q = mem_pair_index(m->p, &e->loc, &l, n);
+            if (m->collect && q < 0 && m->p->n < MAX_MEM_PAIRS) {
+                q = m->p->n++;
+                int first = loc_before(&e->loc, &l);
+                m->p->a[q] = first ? e->loc : l;
+                m->p->b[q] = first ? l : e->loc;
+                m->p->size[q] = n;
+            }
+            if (set && q >= 0)
+                set[q / 64] |= (uint64_t)1 << (q % 64);
+        }
+        mem_learn(m, l, i->type, i->b);
+        return 0;
+    }
+    mem_kill(m, set, i);
+    return 0;
+}
+
+/* Runs block b from the facts at the end of its predecessors. Without
+ * `rewrite`, stores the facts at its end in out and returns whether they
+ * changed; with it, turns the loads it can into copies and returns
+ * whether it did. */
+static int mem_block(MemFlow *m, IrBlock *b, uint64_t *in, uint64_t *out, int words,
+                     const IntVec_ *preds, int rewrite)
+{
+    if (b == m->f->entry || preds[b->id].len == 0) {
+        memset(in, 0, sizeof *in * (size_t)words);
+    } else {
+        memset(in, 0xff, sizeof *in * (size_t)words);
+        for (size_t k = 0; k < preds[b->id].len; k++) {
+            uint64_t *po = out + (size_t)preds[b->id].data[k] * (size_t)words;
+            for (int q = 0; q < words; q++)
+                in[q] &= po[q];
+        }
+    }
+    m->nknown = 0;
+    int changed = 0;
+    for (IrInst *i = b->first; i; i = i->next) {
+        int v = mem_transfer(m, in, i);
+        if (v && rewrite) {
+            /* the load reads the value known at the paired location */
+            i->op = IR_COPY;
+            i->a = v;
+            i->b = 0;
+            changed = 1;
+        }
+    }
+    if (rewrite)
+        return changed;
+    uint64_t *bo = out + (size_t)b->id * (size_t)words;
+    if (memcmp(bo, in, sizeof *in * (size_t)words) == 0)
+        return 0;
+    memcpy(bo, in, sizeof *in * (size_t)words);
+    return 1;
+}
+
+static int propagate_memory_copies(IrFunc *f)
+{
+    MemFlow *m = xcalloc(1, sizeof *m);
+    m->f = f;
+    m->w.defs = opt_defs(f);
+    m->w.ndefs = f->nvregs;
+    m->escaped = opt_escaped_slots(f, m->w.defs, m->w.ndefs);
+    m->p = xcalloc(1, sizeof *m->p);
+    m->collect = 1;
+    for (IrBlock *b = f->blocks; b; b = b->next) {
+        m->nknown = 0;
+        for (IrInst *i = b->first; i; i = i->next)
+            mem_transfer(m, NULL, i);
+    }
+    m->collect = 0;
+    int nb = f->nblocks + 1;
+    int words = (m->p->n + 63) / 64;
+    if (m->p->n == 0 || nb < 2) {
+        free(m->p);
+        free(m);
+        return 0;
+    }
+    uint64_t *out = xcalloc((size_t)nb * (size_t)words, sizeof *out);
+    uint64_t *in = xcalloc((size_t)words, sizeof *in);
+    IntVec_ *preds = xcalloc((size_t)nb, sizeof *preds);
+    for (IrBlock *b = f->blocks; b; b = b->next) {
+        if (b->last && b->last->op == IR_SWITCH) {
+            IrSwitch *sw = b->last->sw;
+            for (int64_t k = 0; k < sw->n; k++)
+                vec_push(&preds[sw->targets[k]->id], b->id);
+            vec_push(&preds[sw->dflt->id], b->id);
+        } else {
+            IrBlock *succ[2];
+            int ns = ir_successors(b, succ, 2);
+            for (int k = 0; k < ns; k++)
+                vec_push(&preds[succ[k]->id], b->id);
+        }
+        if (b != f->entry)
+            memset(out + (size_t)b->id * (size_t)words, 0xff, sizeof *out * (size_t)words);
+    }
+    int changed = 0;
+    for (int again = 1; again;) {
+        again = 0;
+        for (IrBlock *b = f->blocks; b; b = b->next)
+            again |= mem_block(m, b, in, out, words, preds, 0);
+    }
+    for (IrBlock *b = f->blocks; b; b = b->next)
+        changed |= mem_block(m, b, in, out, words, preds, 1);
+    for (int k = 0; k < nb; k++)
+        vec_free(&preds[k]);
+    free(preds);
+    free(in);
+    free(out);
+    free(m->p);
+    free(m);
+    return changed;
 }
